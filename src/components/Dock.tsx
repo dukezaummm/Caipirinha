@@ -1,12 +1,12 @@
 import type { ComponentType } from "react";
-import { Activity, Download, Info, Play, Puzzle, SlidersHorizontal } from "lucide-react";
+import { Activity, Download, Info, Play, Puzzle, Save, SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../i18n";
 import { useLauncher } from "../state/launcher";
 import { useStore, type Tab } from "../state/store";
 
 type Icon = ComponentType<{ size?: number; "aria-hidden"?: boolean }>;
 const NAV: [Tab, Icon][] = [
-  ["home", Play], ["perf", Activity], ["mods", Puzzle], ["opts", SlidersHorizontal], ["updates", Download], ["about", Info],
+  ["home", Play], ["perf", Activity], ["mods", Puzzle], ["saves", Save], ["opts", SlidersHorizontal], ["updates", Download], ["about", Info],
 ];
 
 export function Dock() {

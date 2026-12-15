@@ -429,7 +429,7 @@ fn menu_chord(pads: &[Option<PadState>; PADS], hid: Option<PadState>) -> bool {
 fn menu_held(pad: &PadState, keys: &[KeyState], back: u32, chord: bool) -> u32 {
     use crate::settings as menu;
     // Virtual keys: F10, F7, the arrows, Enter, Escape, Tab, Page Up, Page Down.
-    const KEYS: [(u8, u32); 15] = [
+    const KEYS: [(u8, u32); 11] = [
         (0x79, menu::TOGGLE),
         (0x76, menu::FIRST_PERSON),
         (0x26, menu::UP),
@@ -441,13 +441,8 @@ fn menu_held(pad: &PadState, keys: &[KeyState], back: u32, chord: bool) -> u32 {
         (0x09, menu::NEXT_PAGE),
         (0x21, menu::PREV_PAGE),
         (0x22, menu::NEXT_PAGE),
-        // Q and E turn the tabs, Space puts a row back, F the whole tab.
-        (0x51, menu::PREV_PAGE),
-        (0x45, menu::NEXT_PAGE),
-        (0x20, menu::RESET),
-        (0x46, menu::RESET_ALL),
     ];
-    const BUTTONS: [(u32, u32); 9] = [
+    const BUTTONS: [(u32, u32); 7] = [
         (UP, menu::UP),
         (DOWN, menu::DOWN),
         (LEFT, menu::LEFT),
@@ -455,8 +450,6 @@ fn menu_held(pad: &PadState, keys: &[KeyState], back: u32, chord: bool) -> u32 {
         (A, menu::CONFIRM),
         (LEFT_SHOULDER, menu::PREV_PAGE),
         (RIGHT_SHOULDER, menu::NEXT_PAGE),
-        (X, menu::RESET),
-        (Y, menu::RESET_ALL),
     ];
     let mut held = KEYS
         .iter()

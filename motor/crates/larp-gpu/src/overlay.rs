@@ -157,7 +157,7 @@ impl Panel {
 }
 
 /// A place a panel is drawn at, each with a panel of its own: the middle
-/// of the output (the menu's, [`show`]), its top left corner
+/// of the output (unused now: the settings menu is [`crate::textmenu`]'s), its top left corner
 /// ([`show_painted_in_corner`]), the middle of its top ([`show_at_top`]), and the
 /// loading screen of the start's hold ([`loading`]): its ground over the
 /// whole output and, over it, what moves in its middle.
@@ -224,23 +224,6 @@ fn take_away(place: Place) {
     SHOWN.store(SLOTS.iter().any(|s| s.shown.load(Ordering::Acquire)), Ordering::Release);
 }
 
-/// Shows `panel` in the middle from the next present on, in place of the
-/// one shown there.
-pub fn show(panel: Panel) {
-    put(Place::Middle, panel);
-}
-
-/// Shows in the middle, from the next present on, the picture `painter`
-/// paints for the output (called again on each show and output change).
-pub fn show_painted(painter: Painter) {
-    put_content(Place::Middle, Content::Painted(painter));
-}
-
-/// Shows no panel in the middle from the next present on.
-pub fn hide() {
-    take_away(Place::Middle);
-}
-
 /// Shows in the corner, from the next present on, the picture `painter` paints.
 pub(crate) fn show_painted_in_corner(painter: Painter) {
     put_content(Place::Corner, Content::Painted(painter));
@@ -264,7 +247,7 @@ pub(crate) fn hide_top() {
 
 /// Whether a panel is to be drawn.
 pub(crate) fn shown() -> bool {
-    SHOWN.load(Ordering::Acquire)
+    SHOWN.load(Ordering::Acquire) || crate::textmenu::shown()
 }
 
 /// A cell of the grid before scaling: the smoothed glyph (10 x 18) and a
@@ -1144,7 +1127,20 @@ fn squeeze_by(fx: f32, fy: f32) -> (u32, u32) {
     (q(fx), q(fy))
 }
 
-pub(crate) use copy::record;
+/// Records the copies of every panel shown, the settings menu's
+/// ([`crate::textmenu`]) over the others.
+pub(crate) fn record(
+    host: &crate::host::Host,
+    list: &windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList,
+    back: &windows::Win32::Graphics::Direct3D12::ID3D12Resource,
+    format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
+    width: u32,
+    height: u32,
+) -> Option<Vec<windows::Win32::Graphics::Direct3D12::ID3D12Resource>> {
+    let mut buffers = copy::record(host, list, back, format, width, height).unwrap_or_default();
+    buffers.extend(crate::textmenu::record(host, list, back, format, width, height).unwrap_or_default());
+    (!buffers.is_empty()).then_some(buffers)
+}
 
 /// A painted picture blended over the back buffer by each pixel's alpha:
 /// one triangle whose pixel shader reads the picture from an upload

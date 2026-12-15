@@ -3,7 +3,7 @@ export const pt = {
   app: { name: "Caipirinha", game: "o jogo", tagline: "launcher da build do Caipirinha" },
   nav: {
     label: "Navegação", home: "Início", tech: "Tecnologias", perf: "Desempenho", tests: "Testes",
-    kit: "Kit", mods: "Mods", updates: "Atualizações", log: "Log", about: "Sobre", pcsetup: "PC Setup", opts: "Opções do jogo", comp: "Componentes",
+    kit: "Kit", saves: "Saves", mods: "Mods", updates: "Atualizações", log: "Log", about: "Sobre", pcsetup: "PC Setup", opts: "Opções do jogo", comp: "Componentes",
   },
   common: {
     wait: "Aguarde", 
@@ -436,7 +436,7 @@ export const pt = {
   community: { title: "Entre na comunidade", desc: "Tire dúvidas, mande prints e acompanhe as novidades do Caipirinha com a galera.", go: "Entrar", close: "Fechar" },
   log: { title: "Log", sub: "Fim do log atual do jogo, com cor por nível: INFO, WARN e ERROR.", lines: "linhas", empty: "Ainda sem registros: aparecem depois da primeira partida.", copy: "Copiar", copyHint: "Copia as linhas mostradas, sem cores.", copied: "Log copiado.", copyFail: "Não deu para copiar.", export: "Exportar log", exportHint: "Salva o log inteiro, igual ao arquivo do jogo.", exportTitle: "Exportar log do jogo", exported: "Log exportado", clear: "Limpar log", clearHint: "Esconde as linhas mostradas até agora. O arquivo do jogo não muda.", clearTitle: "Limpar o log?", clearBody: "As linhas de agora somem da tela; as novas continuam aparecendo. O arquivo de log do jogo fica como está.", clearOk: "Limpar", cleared: "Log limpo.", clearedEmpty: "Log limpo: as próximas linhas aparecem aqui." },
   about: {
-    title: "Sobre o Caipirinha", sub: "Pastas, preferências e saves.",
+    title: "Sobre o Caipirinha", sub: "Pastas e preferências.",
     banner: "Banner", bannerD: "Imagem de fundo do launcher. A primeira é a principal.",
     wall: {
       title: "Meus wallpapers", desc: "Suas imagens, só neste computador. PNG, JPG ou WEBP até 15 MB.",

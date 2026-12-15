@@ -4,7 +4,7 @@ export const en: Dict = {
   app: { name: "Caipirinha", game: "the game", tagline: "Caipirinha build launcher" },
   nav: {
     label: "Navigation", home: "Home", tech: "Technologies", perf: "Performance", tests: "Tests",
-    kit: "Kit", mods: "Mods", updates: "Updates", log: "Log", about: "About", pcsetup: "PC Setup", opts: "Game options", comp: "Components",
+    kit: "Kit", saves: "Saves", mods: "Mods", updates: "Updates", log: "Log", about: "About", pcsetup: "PC Setup", opts: "Game options", comp: "Components",
   },
   common: {
     wait: "Please wait", 

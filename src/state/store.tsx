@@ -10,7 +10,7 @@ import { humanizeKit } from "../lib/kitText";
 import { kitFilesChanged } from "../lib/kitEvents";
 import { invalidateOptions, optLabelsIn } from "../lib/larpOptions";
 
-export type Tab = "home" | "tech" | "perf" | "tests" | "kit" | "mods" | "updates" | "log" | "about" | "pcsetup" | "comp" | "opts";
+export type Tab = "home" | "saves" | "tech" | "perf" | "tests" | "kit" | "mods" | "updates" | "log" | "about" | "pcsetup" | "comp" | "opts";
 export type ToastKind = "info" | "ok" | "warn" | "error";
 export type ToastAction = { label: string; run: () => void };
 export type ToastItem = { id: number; text: string; kind: ToastKind; action?: ToastAction };

@@ -15,6 +15,7 @@ import { Home } from "./pages/Home";
 import { Mods } from "./pages/Mods";
 import { OptionsEssentials } from "./pages/OptionsLazy";
 import { Perf } from "./pages/Perf";
+import { Saves } from "./pages/Saves";
 import { Updates } from "./pages/Updates";
 import { LauncherProvider } from "./state/launcher";
 import { StoreProvider, useStore, type Tab } from "./state/store";
@@ -23,7 +24,7 @@ import "./styles/pages.css";
 import "./styles/charts.css";
 
 const PAGES: Record<Tab, ComponentType> = {
-  home: Home, perf: Perf, mods: Mods, opts: OptionsEssentials, updates: Updates, about: About,
+  home: Home, perf: Perf, mods: Mods, saves: Saves, opts: OptionsEssentials, updates: Updates, about: About,
   // telas do kit antigo: quem cair nelas volta para o Inicio
   tech: Home, tests: Home, kit: Home, pcsetup: Home, comp: Home, log: Home,
 };

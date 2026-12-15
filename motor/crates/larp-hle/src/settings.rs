@@ -23,7 +23,6 @@
 //! the menu (`larp_game::settings::Setting::at_launch`).
 
 mod file;
-mod look;
 mod menu;
 mod ptbr;
 
@@ -36,8 +35,8 @@ use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Tar
 
 pub(crate) use menu::{BACK_PADS, BackPads, PAD_BACK, SCRIPT_BACK, input_with_pad_ids};
 pub use menu::{
-    BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RESET, RESET_ALL, RIGHT, TOGGLE, UP,
-    input, input_with_keys,
+    BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input,
+    input_with_keys,
 };
 
 /// An option's value: one of its choices, or `None`, the title's own (the
@@ -354,7 +353,7 @@ fn ours(target: Target, value: Option<f64>) {
 fn ours_status(target: Target) -> String {
     match target {
         Target::RainFix if !RAIN_HOOK.load(Ordering::Relaxed) => {
-            "Rain Fix unavailable. Requires the weather hook for build 1.0.2.1.".into()
+            "Correção de chuva indisponível: falta o gancho do clima.".into()
         }
         Target::RainFix => String::new(),
         Target::Reflex => larp_gpu::reflex::status(),
@@ -423,27 +422,12 @@ fn save_choice(
     def: &Setting,
     value: &str,
 ) -> std::io::Result<()> {
-    save_value(path, file, def.key, value, def.page)
-}
-
-/// A choice of the menu's own ([`look::EXTRAS`]), kept beside the options.
-fn save_menu_value(path: &Path, file: &mut file::File, key: &str, value: &str) -> std::io::Result<()> {
-    save_value(path, file, key, value, larp_game::settings::Page::Picture)
-}
-
-fn save_value(
-    path: &Path,
-    file: &mut file::File,
-    key: &str,
-    value: &str,
-    page: larp_game::settings::Page,
-) -> std::io::Result<()> {
     let previous = read_settings(path)?;
     let mut pending = match &previous {
         Some(text) => file::File::parse(text),
         None => file::File::parse(&file.text()),
     };
-    pending.set(key, value, page);
+    pending.set(def.key, value, def.page);
     save(path, previous.as_deref(), &pending.text())?;
     *file = pending;
     Ok(())
@@ -495,7 +479,6 @@ pub fn load(path: PathBuf) {
     };
     let file = file::File::parse(&text);
     let opts = options(&path, &file);
-    look::apply_extras(&file);
     for o in &opts {
         ours(o.def.target, o.written());
         if o.def.key == "frame_rate" {
@@ -526,9 +509,6 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
         );
     }
     for e in file.entries() {
-        if look::EXTRAS.iter().any(|x| x.key == e.key) {
-            continue;
-        }
         let Some(o) = opts.iter_mut().find(|o| o.def.key == e.key) else {
             tracing::warn!(
                 "settings: {} line {}: unknown key `{}`, ignored",
@@ -1284,12 +1264,6 @@ fn thread() -> String {
 mod tests {
     use super::*;
 
-    fn menu_focus(key: &str) {
-        let mut guard = state();
-        let s = guard.as_mut().unwrap();
-        look::focus(s, |s, item| matches!(item, look::Item::Opt(o) if s.opts[o].def.key == key));
-    }
-
     #[test]
     fn frame_rate_uses_the_effective_setting_and_keeps_the_title_default_separate() {
         let file = file::File::parse("[picture]\nframe_rate = 30\nframe_rate = 40\nframe_rate = 45\n");
@@ -1401,22 +1375,34 @@ mod tests {
             assert!(input(action, true));
             input(0, false);
         };
+        let row = SETTINGS.iter()
+            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only())
+            .position(|s| s.target == Target::PanelScale)
+            .unwrap()
+            // The page begins with its two quick modes.
+            + 2;
         press(TOGGLE);
-        menu_focus("panel_scale");
+        for _ in 0..row {
+            press(DOWN);
+        }
         if case == "50" {
             // An invalid override leaves the saved choice editable.
             assert_eq!(panel_scale(), 75);
             for (label, percent) in [
                 ("100%", 100), ("125%", 125), ("150%", 150), ("200%", 200), ("default", 100), ("75%", 75),
             ] {
+                press(CONFIRM);
                 press(RIGHT);
+                press(CONFIRM);
                 assert_eq!(panel_scale(), percent);
                 assert_eq!(fs::read_to_string(&path).unwrap(), text.replace("75%", label));
                 assert!(!QUEUED.load(Ordering::Acquire));
             }
         } else {
             assert_eq!(panel_scale(), 124);
+            press(CONFIRM);
             press(RIGHT);
+            press(CONFIRM);
             assert_eq!(panel_scale(), 124);
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
         }
@@ -1614,13 +1600,16 @@ mod tests {
             input(0, false);
         };
         press(TOGGLE);
-        menu_focus("ray_reconstruction");
+        press(CONFIRM);
         press(RIGHT);
+        press(CONFIRM);
         assert!(larp_gpu::rr::asked());
         assert_eq!(state().as_ref().unwrap().opts[0].running, on);
         assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = on"));
 
+        press(CONFIRM);
         press(LEFT);
+        press(CONFIRM);
         assert!(!larp_gpu::rr::asked());
         assert_eq!(state().as_ref().unwrap().opts[0].running, off);
         assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = off"));

@@ -22,6 +22,7 @@ pub mod framewaits;
 mod aftermath;
 mod allocators;
 mod askwhy;
+pub mod textmenu;
 mod texheap;
 mod barriers;
 mod byteviews;

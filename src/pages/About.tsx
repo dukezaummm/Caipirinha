@@ -3,7 +3,6 @@ import { CircleCheck, CircleAlert, Folder, FolderOpen, RotateCcw } from "lucide-
 import { api, quietApi, type GameDirStatus, type PathWhich, type Prefs } from "../api";
 import { FRow, Label, PageHead, Pane, Row } from "../components/Panel";
 import { Switch } from "../components/Switch";
-import { SavesPane } from "../components/SavesPane";
 import { CommunityBox } from "../components/Coffee";
 import { useI18n } from "../i18n";
 import { BANNERS, chosenId, setBanner, useBanner } from "../lib/banners";
@@ -161,7 +160,6 @@ export function About() {
             <CommunityBox />
           </Pane>
 
-          <SavesPane />
         </div>
 
         {/* ---------- sistema: versoes e maquina lado a lado, links no rodape ---------- */}
