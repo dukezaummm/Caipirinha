@@ -831,18 +831,26 @@ mod sampler {
         Panel { columns: COLUMNS, rows }.fit(COLUMNS)
     }
 
-    /// One or three compact Reflex Frame Warp rows.
+    /// Uma a tres linhas compactas do Reflex Frame Warp, que cabem em [`COLUMNS`].
+    /// Um warp bloqueado ou com falha diz o motivo; so o mouse sendo aprendido diz calibrando.
     fn framewarp_rows(fw: crate::framewarp::OverlayStats) -> Vec<(&'static str, String, Tone)> {
+        use crate::framewarp::WarpState;
         let mut out = Vec::with_capacity(3);
-        if fw.missing_dll {
-            out.push(("frame warp", "sem DLL latewarp".into(), Tone::Fixed));
+        let blocked = match fw.state {
+            WarpState::MissingDll => Some(("sem DLL latewarp", Tone::Fixed)),
+            WarpState::NgxFailed => Some(("NGX falhou", Tone::Fixed)),
+            WarpState::BlockedByFg if !fw.with_fg => Some(("off com FG (env)", Tone::Dim)),
+            WarpState::BlockedByFg => Some(("FG sem suporte", Tone::Fixed)),
+            WarpState::FieldRefused => Some(("campo recusado", Tone::Fixed)),
+            WarpState::Stretched => Some(("off: esticado", Tone::Dim)),
+            WarpState::CalibratingMouse => Some(("calibrando mouse", Tone::Dim)),
+            WarpState::Ready | WarpState::Active => None,
+        };
+        if let Some((text, tone)) = blocked {
+            out.push(("frame warp", text.into(), tone));
             return out;
         }
-        if !fw.trusted {
-            out.push(("frame warp", "calibrando".into(), Tone::Dim));
-            return out;
-        }
-        if fw.backend == 0 && fw.warped_frames == 0 {
+        if fw.state == WarpState::Ready {
             out.push(("frame warp", "Reflex pronto".into(), Tone::Dim));
             return out;
         }
@@ -856,6 +864,7 @@ mod sampler {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use crate::framewarp::{OverlayStats, WarpState};
 
         #[test]
         fn vram_distinguishes_the_target_from_the_system_budget() {
@@ -880,18 +889,33 @@ mod sampler {
 
         #[test]
         fn framewarp_overlay_rows_fit_columns() {
-            let stats = |backend, missing_dll, trusted| crate::framewarp::OverlayStats {
-                backend,
-                missing_dll,
-                trusted,
-                gpu_us: 120,
-                age_ms: 21.6,
-                warp_deg: 1.4,
-                warped_frames: 100,
+            let base = OverlayStats {
+                state: WarpState::Ready,
+                with_fg: true,
+                gpu_us: 0,
+                age_ms: 0.0,
+                warp_deg: 0.0,
             };
-            for s in [stats(0, true, false), stats(0, false, false), stats(1, false, true)] {
-                for (label, value, _) in framewarp_rows(s) {
-                    assert!(width(label) + 1 + width(&value) <= COLUMNS, "{label} {value}");
+            let mut cases = vec![
+                OverlayStats { state: WarpState::Active, gpu_us: 120, age_ms: 21.6, warp_deg: 1.4, ..base },
+                OverlayStats { state: WarpState::Active, gpu_us: 99_999, age_ms: 100.0, warp_deg: 15.0, ..base },
+                OverlayStats { state: WarpState::Ready, gpu_us: 120, age_ms: 21.6, warp_deg: 1.4, ..base },
+                OverlayStats { with_fg: false, state: WarpState::BlockedByFg, ..base },
+            ];
+            cases.extend((0..8).map(|v| OverlayStats { state: WarpState::from_u8(v), ..base }));
+            for stats in cases {
+                let rows = framewarp_rows(stats);
+                assert!(!rows.is_empty());
+                for (label, value, _) in &rows {
+                    assert!(width(label) + 1 + width(value) <= COLUMNS, "{label} {value}");
+                }
+                // Only an uncalibrated mouse may claim calibration.
+                let calibrating = rows.iter().any(|(_, value, _)| value.contains("calibrando"));
+                assert_eq!(calibrating, stats.state == WarpState::CalibratingMouse, "{:?}", stats.state);
+                // Warp metrics only while actively warping; Ready always shows Ready.
+                assert_eq!(rows.len() > 1, stats.state == WarpState::Active, "{:?}", stats.state);
+                if stats.state == WarpState::Ready {
+                    assert_eq!(rows[0].1, "Reflex pronto");
                 }
             }
         }

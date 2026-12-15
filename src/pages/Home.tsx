@@ -15,7 +15,7 @@ import { useStore } from "../state/store";
 import { RuntimesLine } from "../components/RuntimesPane";
 import { XessHomeLine } from "../components/XessRow";
 import { CaptureCard, CrashCard, NoticeCard } from "../components/CrashCard";
-import simbolo from "../assets/simbolo.png";
+import simbolo from "../assets/mascote.png";
 import { ShaderPrepCard } from "../components/ShaderPrepCard";
 import { CommunityBox } from "../components/Coffee";
 import { kitFilesChanged } from "../lib/kitEvents";

@@ -1,5 +1,5 @@
 import { useBanner } from "../lib/banners";
-import logo512 from "../assets/logo512.png";
+import logo512 from "../assets/mascote.png";
 import { useI18n } from "../i18n";
 import { useStore } from "../state/store";
 

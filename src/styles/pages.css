@@ -30,7 +30,7 @@
   background: radial-gradient(ellipse closest-side, rgba(0,0,0,.55), rgba(0,0,0,.28) 55%, transparent);
 }
 .play-mark {
-  display: block; width: 96px; height: 96px; margin-bottom: 28px;
+  display: block; width: 168px; height: 168px; object-fit: contain; margin-bottom: 12px;
   filter: drop-shadow(0 10px 22px rgba(0,0,0,.6)) drop-shadow(0 0 28px rgba(163,230,53,.16));
 }
 .play-title { font-size: 39px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; color: var(--txt); text-shadow: 0 2px 18px rgba(0,0,0,.5); }

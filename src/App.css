@@ -602,8 +602,7 @@ h1.page { font-size: 24px; font-weight: 800; letter-spacing: -.02em; color: var(
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
 }
 .splash-logo {
-  width: 112px; height: 112px; object-fit: contain; border-radius: 24px;
-  box-shadow: 0 0 48px -12px var(--cyan); margin-bottom: 8px;
+  width: 200px; height: 200px; object-fit: contain; margin-bottom: 4px;
 }
 .splash-wordmark {
   font-size: 72px; font-weight: 900; letter-spacing: -.04em; color: var(--txt);
