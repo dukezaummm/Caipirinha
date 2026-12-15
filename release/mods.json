@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "mods": [
+    {
+      "id": "lafy",
+      "version": "1.6.2-lafy1",
+      "title": "Lafy Music",
+      "min_launcher": "1.0.0",
+      "larp_compat": "any",
+      "notes_pt": "Rádio própria na roda do rádio: suas músicas, Spotify ou links do YouTube.",
+      "notes_en": "A radio station of your own on the radio wheel: your music, Spotify or YouTube links.",
+      "package": {
+        "url": "https://github.com/dukezaummm/Caipirinha/releases/download/v1.0.0/lafy-1.6.2-lafy1.zip",
+        "sha256": "95d667ebb3684a32698859f2788a2289a8568470396242af172856347b5166ca",
+        "bytes": 16953409
+      }
+    },
+    {
+      "id": "menu",
+      "version": "1.0.0",
+      "title": "51 das boas",
+      "min_launcher": "1.0.0",
+      "larp_compat": "any",
+      "notes_pt": "Menu de mods para o modo história, em português.",
+      "notes_en": "Story-mode mod menu.",
+      "package": {
+        "url": "https://github.com/dukezaummm/Caipirinha/releases/download/v1.0.0/51dasboas-1.0.0.zip",
+        "sha256": "bb51ed35565132962f08d059a25c6fdaf81c77816fcce0338e677b92211a0eed",
+        "bytes": 2542492
+      }
+    }
+  ]
+}
