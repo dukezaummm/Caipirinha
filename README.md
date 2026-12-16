@@ -37,10 +37,6 @@ Se o Windows avisar que protegeu o computador: **Mais informações > Executar a
 
 ![Mods](telas/03-mods.jpg)
 
-**Opções do jogo**
-
-![Opções do jogo](telas/04-opcoes-do-jogo.jpg)
-
 **Saves**
 
 ![Saves](telas/04-saves.jpg)
