@@ -63,6 +63,9 @@ const RUNTIME_ONLY: &[&str] = &[
     // Profile storage is independent of pipeline descriptions. The actual
     // post-processing settings are hashed separately in identity_now.
     "LARP_DATA_DIR",
+    // Only whether a draw waits for a pipeline being made; never what the pipeline is.
+    "LARP_WAIT_PIPELINES",
+    "LARP_QUAD_VARIANT_WAIT",
     "LARP_UPLOAD_ARENA_SHARED",
     "LARP_UPLOAD_ARENA_AHEAD",
     "LARP_HEAP_GROW_ONE",
