@@ -1,6 +1,6 @@
 [package]
 name = "caipirinha"
-version = "1.0.4"
+version = "1.0.5"
 description = "Caipirinha - launcher com build própria"
 authors = ["Caipirinha"]
 license = "GPL-3.0-or-later"

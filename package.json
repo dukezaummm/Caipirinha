@@ -2,13 +2,14 @@
   "name": "caipirinha",
   "private": true,
   "license": "GPL-3.0-or-later",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test:crash-codes": "node --experimental-strip-types --test scripts/test-crash-code-details.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.5",

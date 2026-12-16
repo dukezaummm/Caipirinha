@@ -15,6 +15,17 @@
 //! - sessions that do not count: no log or a log with no world, shorter than [`MIN_WORLD_S`], the
 //!   first one after the build changed (the shaders are being made), an unknown build, many errors.
 //!
+//! Which knobs are alive follows what OUR engine (the VODKA 0.7.6 fork, motor\\crates) reads:
+//! - STREAM: options.ini `stream_budget`, which bin\\launch.ps1 passes as `larp run --stream-budget MB`
+//!   (apps/larp/src/main.rs, crates/larp-gpu/src/pager.rs `lower_categories`);
+//! - RESERVE: options.ini `card_budget` -> `larp run --card-budget MB` (apps/larp/src/main.rs,
+//!   crates/larp-gpu/src/cardmem.rs `ask`). The installed launch.ps1 must take the key: the knob stays
+//!   off while it does not ([`launch_takes_card_budget`]);
+//! - the three start variables of ShieldSix's engine (LARP_ALLOCATOR, LARP_HEAP_MB, LARP_TEXHEAP_MB) are
+//!   read by nothing in this engine, and the launcher has no way to pass a start variable here anyway
+//!   (bin\\launch.ps1 clears every LARP_* and the kit's medir.ps1 is not part of this build): retired,
+//!   never written ([`RETIRED`]).
+//!
 //! Everything stays on this PC: the state and the history are `ajuste-automatico.json` in the
 //! launcher's own folder. Nothing is sent anywhere.
 
@@ -53,14 +64,9 @@ pub const HEAP_ROOM_PCT: f64 = 0.80;
 
 // ------------------------------------------------------------------ knobs
 
-/// What each knob is and where it goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Where {
-    /// A start variable, passed at the start only.
-    Env(&'static str),
-    /// A key of options.ini (`options`) or menu_style.ini (`menu`).
-    File(&'static str, &'static str),
-}
+/// The knobs of ShieldSix's engine that this engine does not read: never written, never offered. A
+/// value of one of them left in an older record is let go at the next decision ([`release_taken`]).
+pub const RETIRED: &[&str] = &[ALLOCATOR, HEAP, TEXHEAP];
 
 pub const STREAM: &str = "stream";
 pub const RESERVE: &str = "reserve";
@@ -68,101 +74,82 @@ pub const ALLOCATOR: &str = "allocator";
 pub const HEAP: &str = "heap";
 pub const TEXHEAP: &str = "texheap";
 
-pub fn knob_where(knob: &str) -> Option<Where> {
-    Some(match knob {
-        STREAM => Where::File("options", "stream_budget"),
-        RESERVE => Where::File("menu", "card_budget"),
-        ALLOCATOR => Where::Env("LARP_ALLOCATOR"),
-        HEAP => Where::Env("LARP_HEAP_MB"),
-        TEXHEAP => Where::Env("LARP_TEXHEAP_MB"),
-        _ => return None,
-    })
+/// The key of options.ini a live knob goes to (store, key). None: the knob is retired.
+pub fn knob_file(knob: &str) -> Option<(&'static str, &'static str)> {
+    match knob {
+        STREAM => Some(("options", "stream_budget")),
+        RESERVE => Some(("options", "card_budget")),
+        _ => None,
+    }
+}
+
+/// Whether the installed bin\\launch.ps1 takes `card_budget` from options.ini and passes it as
+/// `--card-budget` (the engine's switch): without it the line would be dead.
+pub fn launch_takes_card_budget(launch_ps1: &str) -> bool {
+    let low = launch_ps1.to_ascii_lowercase();
+    low.contains("'card_budget'") && low.contains("--card-budget")
+}
+
+/// The most the engine takes of `--stream-budget` / `--card-budget` is any number of MB (u64, main.rs); what
+/// launch.ps1 accepts in options.ini is 1 to 7 digits. A value the tuner writes must pass both.
+pub fn budget_value_ok(v: &str) -> bool {
+    !v.is_empty() && v.len() <= 7 && !v.starts_with('0') && v.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The stream budgets of the kit's list below the title's own (kit::STREAM_BUDGETS); 2500 is the
 /// floor (2000 or less starves the title's pool).
 const STREAM_STEPS: &[u32] = &[5000, 4000, 3000, 2500];
-/// menu_style.ini card_budget values of the catalog's list; 6144 is the floor.
+/// options.ini card_budget values (MB, `--card-budget`); 6144 is the floor.
 const RESERVE_STEPS: &[u32] = &[12288, 10240, 8192, 6144];
 /// At least this much of the card left to Windows and the other programs by the first step.
 const RESERVE_ROOM_MB: u32 = 700;
-/// The engine's line for a small card (cardmem.rs `SHARE_UNDER`): a launch budget under it makes a
-/// larger card behave as one of 8 GB (texture heaps of 32 MB, small copies packed, the pool shared).
+/// The engine's line for a small card (cardmem.rs `SHARE_UNDER`, 10 GiB, read on the card's BUDGET, which
+/// `--card-budget` lowers): under it the engine shares copies with the PC's memory and packs the small ones.
 pub const SMALL_BUDGET_MB: u32 = 10240;
-/// The most own memory of a small card for the engine (cardmem.rs `SMALL_CARD_MOST`: 10 GiB + 512 MiB;
-/// a 10 GB card says 10,240 MB). A card above it never gets a reserve step under [`SMALL_BUDGET_MB`].
-pub const SMALL_CARD_MOST_MB: u32 = 10752;
-/// Cards whose own memory is under this get the sized texture heaps by default (cardmem.rs
-/// `VRAM_PACK_UNDER`, 13 GiB: a 12 GB card counts, a 16 GB one does not).
-pub const VRAM_PACK_UNDER_MB: u32 = 13312;
-/// The bigger texture heap (128 MB) only on a card of 12 GB or more (a 12 GB card says about 12,288 MB).
-pub const TEXHEAP_MIN_CARD_MB: u32 = 11776;
 
-/// Whether the reserve may go under [`SMALL_BUDGET_MB`]: only on a card the engine already treats as
-/// small (own memory up to [`SMALL_CARD_MOST_MB`]; with it unknown, a system budget under the line).
-/// On a 12 GB card a card_budget of 8192 would turn on every small-card default of the engine.
-fn reserve_may_go_small(card_mb: Option<u32>, budget_mb: Option<u32>) -> bool {
-    match card_mb.filter(|&c| c > 0) {
-        Some(c) => c <= SMALL_CARD_MOST_MB,
-        None => budget_mb.is_some_and(|b| b < SMALL_BUDGET_MB),
-    }
+/// Whether the reserve may go under [`SMALL_BUDGET_MB`]: only where the system's own budget is already
+/// under it (the engine treats the card as small anyway). On a bigger budget a card_budget of 8192 would turn
+/// on every small-card behaviour of the engine (cardmem.rs `SHARE_UNDER`).
+fn reserve_may_go_small(budget_mb: Option<u32>) -> bool {
+    budget_mb.is_some_and(|b| b < SMALL_BUDGET_MB)
 }
 
-/// Whether the sessions show a card the engine does not treat as small: its own memory over
-/// [`SMALL_CARD_MOST_MB`] or, with it unknown, a system budget at the line or over it. Nothing known
-/// (no session told card nor budget): not big, so a reserve of ours is never taken back on no facts.
-fn known_big_card(card_mb: Option<u32>, budget_mb: Option<u32>) -> bool {
-    match card_mb.filter(|&c| c > 0) {
-        Some(c) => c > SMALL_CARD_MOST_MB,
-        None => budget_mb.is_some_and(|b| b >= SMALL_BUDGET_MB),
-    }
+/// Whether the sessions show a budget at the line or over it: the engine does not treat the card as small.
+/// Nothing known: not big, so a reserve of ours is never taken back on no facts.
+fn known_big_card(budget_mb: Option<u32>) -> bool {
+    budget_mb.is_some_and(|b| b >= SMALL_BUDGET_MB)
 }
 
-/// Whether the engine keeps the textures in sized heaps (LARP_TEXHEAP_SIZED): the player's word when
-/// there is one, else on for a card under [`VRAM_PACK_UNDER_MB`] (texheap.rs `sized_for`).
-pub fn texheap_sized_on(player: Option<&str>, card_mb: Option<u32>) -> bool {
-    match player.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-        Some("0" | "off" | "false" | "no") => false,
-        Some("1" | "on" | "true" | "yes") => true,
-        _ => card_mb.is_some_and(|c| c > 0 && c < VRAM_PACK_UNDER_MB),
-    }
-}
-
-/// Whether the adjustment may ask for texture heaps of 128 MB: a card of 12 GB or more whose texture
-/// heaps are not sized. On a smaller card it would undo the engine's 32 MB heaps; with the sized
-/// heaps on, it would fight them. Card unknown: never.
-pub fn texheap_step_ok(card_mb: Option<u32>, sized_player: Option<&str>) -> bool {
-    card_mb.is_some_and(|c| c >= TEXHEAP_MIN_CARD_MB) && !texheap_sized_on(sized_player, card_mb)
-}
-
-/// The stream budget LARP uses with no line: the title's own as the console (3977 Series S, 6236
-/// Series X), a third of the card under 10 GiB when that is lower.
-pub fn stream_effective(series_s: bool, card_mb: Option<u32>) -> u32 {
+/// The stream budget `larp run` uses with no line: the title's own as the console (3977 Series S, 6236
+/// Series X; the title's constants, crates/larp-gpu/src/pager.rs tests), and on a card under 10 GiB a third of
+/// the lesser of its own memory and the process's budget (pager.rs `auto_category_target`).
+pub fn stream_effective(series_s: bool, card_mb: Option<u32>, budget_mb: Option<u32>) -> u32 {
     let own = if series_s { 3977 } else { 6236 };
     match card_mb {
-        Some(v) if v > 0 && v < 10240 => own.min(v / 3),
+        Some(v) if v > 0 && v < 10240 => {
+            let least = budget_mb.filter(|b| *b > 0).map_or(v, |b| b.min(v));
+            own.min(least / 3)
+        }
         _ => own,
     }
 }
 
-/// The values of a knob, in the order the steps take them (at most two steps a knob).
+/// The values of a knob, in the order the steps take them (at most two steps a knob). A retired knob
+/// has none.
 pub fn ladder(knob: &str, k: &Knobs) -> Vec<String> {
     let nums = |v: Vec<u32>| v.into_iter().take(2).map(|n| n.to_string()).collect::<Vec<_>>();
     match knob {
         STREAM => {
-            let eff = stream_effective(k.series_s, k.card_mb);
+            let eff = stream_effective(k.series_s, k.card_mb, k.budget_mb);
             nums(STREAM_STEPS.iter().copied().filter(|&s| s + 200 < eff).collect())
         }
         RESERVE => match k.budget_mb {
             Some(b) if b > 0 => {
-                let small_ok = reserve_may_go_small(k.card_mb, k.budget_mb);
+                let small_ok = reserve_may_go_small(k.budget_mb);
                 nums(RESERVE_STEPS.iter().copied().filter(|&s| s + RESERVE_ROOM_MB < b && (small_ok || s >= SMALL_BUDGET_MB)).collect())
             }
             _ => Vec::new(),
         },
-        ALLOCATOR => vec!["system".into()],
-        HEAP => vec!["192".into(), "256".into()],
-        TEXHEAP if texheap_step_ok(k.card_mb, k.texheap_sized.as_deref()) => vec!["128".into()],
         _ => Vec::new(),
     }
 }
@@ -175,8 +162,6 @@ pub struct Knobs {
     pub card_mb: Option<u32>,
     /// The system's video memory budget for the game in MB (play.log).
     pub budget_mb: Option<u32>,
-    /// The player's LARP_TEXHEAP_SIZED (None: not chosen, the engine decides by the card).
-    pub texheap_sized: Option<String>,
     /// Per knob: the player chose it (it is never touched).
     pub player: BTreeMap<String, bool>,
     /// Per knob: the installed build reads it / its file is there.
@@ -185,7 +170,7 @@ pub struct Knobs {
 
 impl Knobs {
     fn free(&self, knob: &str) -> bool {
-        self.usable.get(knob).copied().unwrap_or(false) && !self.player.get(knob).copied().unwrap_or(false)
+        !RETIRED.contains(&knob) && self.usable.get(knob).copied().unwrap_or(false) && !self.player.get(knob).copied().unwrap_or(false)
     }
 }
 
@@ -255,6 +240,18 @@ pub struct LogFacts {
     pub commit_pct: Option<f64>,
     pub pager_mb: Option<f64>,
     pub errors: u32,
+    /// Samples of the engine's summary lines in which the card's use was at its budget (summed).
+    pub at_budget_samples: u64,
+}
+
+/// `name=123` of a key=value line of the engine (the name starts after a space, so `budget_mb=` is not
+/// `pool_budget_mb=`); None when the key is absent or its value is not a number (`None`).
+fn kv(line: &str, name: &str) -> Option<f64> {
+    let pat = format!(" {name}=");
+    let at = line.find(&pat)? + pat.len();
+    let rest = &line[at..];
+    let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(rest.len());
+    (end > 0).then(|| rest[..end].parse().ok()).flatten()
 }
 
 fn num_after<'a>(s: &'a str, key: &str) -> Option<&'a str> {
@@ -280,6 +277,13 @@ pub fn log_facts(text: &str) -> LogFacts {
                 in_world = true;
             }
         }
+        // this engine: `host device: selected hardware adapter name=".." vram_mib=16050` (larp_gpu::host)
+        if line.contains("selected hardware adapter") {
+            if let Some(v) = kv(&line, "vram_mib").filter(|v| *v > 0.0) {
+                f.card_mb = f.card_mb.or(Some(v as u32));
+            }
+            continue;
+        }
         if line.starts_with("gpu ") || line.starts_with("gpu\t") {
             if let Some(i) = line.find(" MB of its own memory") {
                 let head = &line[..i];
@@ -291,8 +295,32 @@ pub fn log_facts(text: &str) -> LogFacts {
         if line.contains(" ERROR ") {
             f.errors += 1;
         }
-        if line.contains("card memory, the system's count") {
-            let own = num_after(&line, "the card's own in use").and_then(|n| n.parse::<u32>().ok());
+        // the engine's periodic summary (larp_gpu::cardmem `card memory summary`): the card's use, its budget,
+        // the system's commit; `budget_mb` here is the card's budget as the layer goes by it
+        if line.contains("card memory summary") {
+            if let Some(b) = kv(&line, "budget_mb").filter(|b| *b > 0.0) {
+                f.budget_mb = Some(b as u32);
+            }
+            if let Some(o) = kv(&line, "card_mb") {
+                let o = o as u32;
+                f.vram_peak_mb = Some(f.vram_peak_mb.map_or(o, |m| m.max(o)));
+            }
+            if let Some(n) = kv(&line, "at_budget_samples") {
+                f.at_budget_samples += n as u64;
+            }
+            if let (Some(used), Some(free)) = (kv(&line, "committed_mb"), kv(&line, "pc_commit_free_mb")) {
+                if used + free > 0.0 {
+                    let p = used / (used + free);
+                    f.commit_pct = Some(f.commit_pct.map_or(p, |m: f64| m.max(p)));
+                }
+            }
+            continue;
+        }
+        // the layer's account line (hostmem.rs) says `the system's count: the card's own memory in use A of a
+        // budget of B, the PC's shared with the card in use C of D`; ShieldSix's engine said `card memory, the
+        // system's count: the card's own in use A MB of a budget of B MB, ...`
+        if line.contains("the system's count") {
+            let own = num_after(&line, "the card's own in use").or_else(|| num_after(&line, "the card's own memory in use")).and_then(|n| n.parse::<u32>().ok());
             let budget = num_after(&line, "of a budget of").and_then(|n| n.parse::<u32>().ok());
             let shared = num_after(&line, "the PC's shared with the card in use").and_then(|n| n.parse::<f64>().ok());
             if let Some(b) = budget.filter(|b| *b > 0) {
@@ -339,6 +367,8 @@ pub fn seen_of(id: &str, m: &SessionSummary, facts: &LogFacts) -> Seen {
         (Some(p), Some(b)) if b > 0 => Some(p as f64 / b as f64),
         _ => None,
     };
+    // samples at the budget: the card was full whatever the peak says
+    let vram_pct = if facts.at_budget_samples > 0 { Some(vram_pct.unwrap_or(0.0).max(1.0)) } else { vram_pct };
     let obs = Obs {
         fps_avg: m.fps_avg,
         low1: m.low1_fps,
@@ -467,8 +497,9 @@ pub fn problem_of(o: &Obs) -> Option<Problem> {
 fn remedies(p: Problem) -> &'static [&'static str] {
     match p {
         Problem::Vram => &[STREAM, RESERVE],
-        Problem::Ram => &[ALLOCATOR],
-        Problem::Stutter => &[HEAP, TEXHEAP],
+        // the PC's memory and the stutters had start variables of ShieldSix's engine as their answers;
+        // this engine reads none of them, so the rules only watch these two (nothing is changed)
+        Problem::Ram | Problem::Stutter => &[],
     }
 }
 
@@ -564,7 +595,7 @@ pub struct State {
     pub since: String,
     pub history: Vec<Entry>,
     /// The card's own memory (MB) the last decision read: the start checks the texture heap step
-    /// against it ([`texheap_step_ok`]); unknown (an older record): the step is not passed.
+    /// (kept for the records written before; nothing reads it now).
     pub card_mb: Option<u32>,
 }
 
@@ -619,13 +650,9 @@ fn change_msg(knob: &str, two: bool) -> Txt {
             &format!("Deixamos uma folga na memória de vídeo porque ela ficou no limite {pt_when}."),
             &format!("We left some video memory free because it hit the limit {en_when}."),
         ),
-        ALLOCATOR => t(
-            &format!("Passamos a gastar menos memória do PC porque ela ficou quase cheia {pt_when}."),
-            &format!("We now use less of the PC's memory because it was nearly full {en_when}."),
-        ),
         _ => t(
-            &format!("Aumentamos a reserva de memória do jogo para reduzir os engasgos que apareceram {pt_when}."),
-            &format!("We raised the game's memory reserve to cut the stutters seen {en_when}."),
+            &format!("Ajustamos o jogo porque o desempenho caiu {pt_when}."),
+            &format!("We adjusted the game because performance dropped {en_when}."),
         ),
     }
 }
@@ -635,9 +662,7 @@ pub fn value_text(knob: &str, v: &str) -> Txt {
     match knob {
         STREAM => t(&format!("Memória de vídeo para texturas: {v} MB"), &format!("Video memory for textures: {v} MB")),
         RESERVE => t(&format!("Memória de vídeo usada: até {v} MB"), &format!("Video memory used: up to {v} MB")),
-        ALLOCATOR => t("Memória do PC: modo econômico", "PC memory: saving mode"),
-        HEAP => t(&format!("Reserva de memória do jogo: {v} MB por bloco"), &format!("Game memory reserve: {v} MB per block")),
-        _ => t(&format!("Reserva para texturas: {v} MB por bloco"), &format!("Texture reserve: {v} MB per block")),
+        _ => t(&format!("Ajuste automático: {v}"), &format!("Automatic adjustment: {v}")),
     }
 }
 
@@ -744,26 +769,19 @@ pub fn decide(st: &mut State, seen: &[Seen], k: &Knobs, now: &str) -> Option<Ste
 
 /// The knobs' facts on this PC: the player's choices, the build, the files.
 fn knobs_of(ctx: &Ctx, st: &State, seen: &[Seen]) -> Knobs {
-    let player_env = options::player_env(ctx);
-    let base_auto = options::base_auto_keys(ctx);
     let newest = seen.iter().rev().find(|s| s.card_mb.is_some() || s.budget_mb.is_some());
     let mut k = Knobs {
         series_s: options::starts_series_s(ctx),
         card_mb: newest.and_then(|s| s.card_mb),
         budget_mb: newest.and_then(|s| s.budget_mb),
-        texheap_sized: player_env.get("LARP_TEXHEAP_SIZED").cloned(),
         ..Default::default()
     };
-    for knob in [STREAM, RESERVE, ALLOCATOR, HEAP, TEXHEAP] {
-        let (usable, player) = match knob_where(knob) {
-            Some(Where::Env(var)) => {
-                // an empty ladder (the texture heap on a card that keeps its own): not usable, so a
-                // value of ours from before is let go (release_taken)
-                let lad = ladder(knob, &k);
-                let reads = !lad.is_empty() && lad.iter().all(|v| options::env_value_ok(ctx, var, v));
-                (reads && !base_auto.iter().any(|a| a == var), player_env.contains_key(var))
-            }
-            Some(Where::File(store, key)) => match options::file_key(ctx, store, key) {
+    let launch = std::fs::read_to_string(ctx.larp.launch_ps1()).unwrap_or_default();
+    for knob in [STREAM, RESERVE] {
+        let (usable, player) = match knob_file(knob) {
+            // a retired knob (not reached here) or one without a line to write
+            None => (false, false),
+            Some((store, key)) => match options::file_key(ctx, store, key) {
                 None => (false, false),
                 Some(now) => {
                     let ours = st.written.get(knob).map(|w| w.ours.as_str());
@@ -773,10 +791,11 @@ fn knobs_of(ctx: &Ctx, st: &State, seen: &[Seen]) -> Knobs {
                         Some(v) => !(store == "options" && v.eq_ignore_ascii_case("default")),
                     };
                     let kit = knob == STREAM && options::kit_chose(ctx, "stream_budget") && now.as_deref() != ours;
-                    (true, set_by_player || kit)
+                    // the reserve has a line only where launch.ps1 passes it to the engine
+                    let reads = knob != RESERVE || launch_takes_card_budget(&launch);
+                    (reads, set_by_player || kit)
                 }
             },
-            None => (false, false),
         };
         k.usable.insert(knob.to_string(), usable);
         k.player.insert(knob.to_string(), player);
@@ -787,7 +806,13 @@ fn knobs_of(ctx: &Ctx, st: &State, seen: &[Seen]) -> Knobs {
 /// Puts a file knob's value in its file (Some) or puts back what the line held (None). A line the
 /// player changed since is left as it is.
 pub(crate) fn apply_file(ctx: &Ctx, st: &mut State, knob: &str, to: Option<&str>) -> Result<(), String> {
-    let Some(Where::File(store, key)) = knob_where(knob) else { return Ok(()) };
+    let Some((store, key)) = knob_file(knob) else { return Ok(()) };
+    if let Some(v) = to {
+        // what the engine and launch.ps1 take: 1 to 7 digits (a value the tuner made up never goes out)
+        if !budget_value_ok(v) {
+            return Err(format!("valor fora do que o motor aceita: {v}"));
+        }
+    }
     let now = options::file_key(ctx, store, key).ok_or("o arquivo de opções do jogo não está mais lá")?;
     let ours = st.written.get(knob).cloned();
     if let Some(w) = &ours {
@@ -866,7 +891,7 @@ fn release_taken(st: &mut State, k: &Knobs) -> bool {
 fn reserve_back_up(st: &mut State, k: &Knobs, now: &str) -> Option<Step> {
     let v = st.values.get(RESERVE)?.clone();
     let n: u32 = v.trim().parse().ok()?;
-    if n >= SMALL_BUDGET_MB || !known_big_card(k.card_mb, k.budget_mb) || !k.free(RESERVE) {
+    if n >= SMALL_BUDGET_MB || !known_big_card(k.budget_mb) || !k.free(RESERVE) {
         return None;
     }
     let to = ladder(RESERVE, k).last().cloned();
@@ -917,7 +942,7 @@ pub fn after_session(ctx: &Ctx, sessions_root: &Path) -> Option<Entry> {
         None => decide(&mut st, &seen, &k, &now_local()),
     };
     if let Some(s) = &step {
-        if matches!(knob_where(&s.knob), Some(Where::File(..))) {
+        if knob_file(&s.knob).is_some() {
             let _w = crate::prefs::write_lock();
             if let Err(e) = apply_file(ctx, &mut st, &s.knob, s.to.as_deref()) {
                 // nothing written: the step does not stand
@@ -936,23 +961,11 @@ pub fn after_session(ctx: &Ctx, sessions_root: &Path) -> Option<Entry> {
     (st.history.len() != before).then(|| st.history.last().cloned()).flatten()
 }
 
-/// The start variables of the adjustment for the next start, each only where neither the player
-/// (`env`) nor the launcher's own rules (`auto`) set it and the installed build reads it.
-pub fn env_for(ctx: &Ctx, env: &[(String, String)], auto: &[(String, String)]) -> Vec<(String, String)> {
-    let st = load(&path_of(ctx));
-    if !st.enabled {
-        return Vec::new();
-    }
-    st.values
-        .iter()
-        .filter_map(|(knob, v)| match knob_where(knob)? {
-            Where::Env(var) => Some((var, v)),
-            Where::File(..) => None,
-        })
-        .filter(|(var, v)| !env.iter().chain(auto).any(|(k, _)| k == var) && options::env_value_ok(ctx, var, v))
-        .filter(|(var, _)| *var != "LARP_TEXHEAP_MB" || texheap_step_ok(st.card_mb, env.iter().find(|(k, _)| k == "LARP_TEXHEAP_SIZED").map(|(_, v)| v.as_str())))
-        .map(|(var, v)| (var.to_string(), v.clone()))
-        .collect()
+/// The start variables of the adjustment for the next start: none. The three that were ShieldSix's engine's
+/// (LARP_ALLOCATOR, LARP_HEAP_MB, LARP_TEXHEAP_MB) are read by nothing in this engine ([`RETIRED`]), and a
+/// start variable has no way into the game from this launcher; the live knobs are options.ini lines.
+pub fn env_for(_ctx: &Ctx, _env: &[(String, String)], _auto: &[(String, String)]) -> Vec<(String, String)> {
+    Vec::new()
 }
 
 // ------------------------------------------------------------------ the screen
@@ -1005,7 +1018,7 @@ pub fn status(ctx: &Ctx, sessions_root: &Path) -> Status {
 }
 
 /// The file lines the adjustment holds now (switched on, the line still its value), as the options
-/// screen's row ids ("options:stream_budget", "menu:card_budget") and the value.
+/// screen's row ids ("options:stream_budget", "options:card_budget") and the value.
 pub fn file_values(ctx: &Ctx) -> Vec<(String, String)> {
     let st = load(&path_of(ctx));
     if !st.enabled {
@@ -1013,12 +1026,10 @@ pub fn file_values(ctx: &Ctx) -> Vec<(String, String)> {
     }
     st.written
         .iter()
-        .filter_map(|(knob, w)| match knob_where(knob)? {
-            Where::File(store, key) => {
-                let now = options::file_key(ctx, store, key)??;
-                (now == w.ours).then(|| (format!("{store}:{key}"), w.ours.clone()))
-            }
-            Where::Env(_) => None,
+        .filter_map(|(knob, w)| {
+            let (store, key) = knob_file(knob)?;
+            let now = options::file_key(ctx, store, key)??;
+            (now == w.ours).then(|| (format!("{store}:{key}"), w.ours.clone()))
         })
         .collect()
 }
@@ -1088,7 +1099,7 @@ mod tests {
 
     fn knobs() -> Knobs {
         let mut k = Knobs { series_s: true, card_mb: Some(12288), budget_mb: Some(11340), ..Default::default() };
-        for n in [STREAM, RESERVE, ALLOCATOR, HEAP, TEXHEAP] {
+        for n in [STREAM, RESERVE] {
             k.usable.insert(n.into(), true);
             k.player.insert(n.into(), false);
         }
@@ -1098,16 +1109,16 @@ mod tests {
     #[test]
     fn a_knob_the_player_took_since_is_let_go_without_a_verdict() {
         let mut st = State::default();
-        st.values.insert(HEAP.into(), "192".into());
+        st.values.insert(RESERVE.into(), "10240".into());
         st.values.insert(STREAM.into(), "3000".into());
         st.written.insert(STREAM.into(), Written { ours: "3000".into(), previous: None });
-        st.pending = Some(Pending { knob: HEAP.into(), to: "192".into(), at: "2026-12-01T12:00:00".into(), ..Default::default() });
+        st.pending = Some(Pending { knob: RESERVE.into(), to: "10240".into(), at: "2026-12-01T12:00:00".into(), ..Default::default() });
         let mut k = knobs();
         assert!(!release_taken(&mut st, &k), "nothing taken: nothing changes");
-        // the player chose the heap in the kit: our 192 is no longer passed, so it is not judged
-        k.player.insert(HEAP.into(), true);
+        // the player set the line: our 10240 is no longer passed, so it is not judged
+        k.player.insert(RESERVE.into(), true);
         assert!(release_taken(&mut st, &k));
-        assert!(!st.values.contains_key(HEAP) && st.pending.is_none());
+        assert!(!st.values.contains_key(RESERVE) && st.pending.is_none());
         assert!(st.bad.is_empty(), "no verdict: the value is not marked bad");
         assert_eq!(st.values.get(STREAM).map(String::as_str), Some("3000"), "the others stay");
         // the file is gone (or the build no longer reads it): let go too
@@ -1222,30 +1233,26 @@ mod tests {
     #[test]
     fn the_reserve_never_makes_a_big_card_a_small_one() {
         let mut k = knobs();
-        // 12 GB card (12288 MB, budget 11340): 12288 does not fit, 10240 does, 8192 is under the line
+        // budget 11340 (a 12 GB card): 12288 does not fit, 10240 does, 8192 is under the engine's line
         assert_eq!(ladder(RESERVE, &k), vec!["10240"]);
-        // 16 GB card: 12288 and 10240, never under the line
+        // budget 15400 (16 GB card): 12288 and 10240, never under the line
         k.card_mb = Some(16376);
         k.budget_mb = Some(15400);
         assert_eq!(ladder(RESERVE, &k), vec!["12288", "10240"]);
-        // a 10 GB card is small for the engine already (10,240 MB of its own): 8192 changes no default
+        // a budget already under 10 GiB (cardmem.rs SHARE_UNDER): the engine treats the card as small, 8192 changes no default
         k.card_mb = Some(10240);
         k.budget_mb = Some(9500);
         assert_eq!(ladder(RESERVE, &k), vec!["8192", "6144"]);
-        // 8 GB card: as before
         k.card_mb = Some(8192);
         k.budget_mb = Some(7600);
         assert_eq!(ladder(RESERVE, &k), vec!["6144"]);
-        // card unknown: the system budget says it
+        // the card's size does not matter, only the budget the engine goes by
         k.card_mb = None;
         k.budget_mb = Some(11340);
         assert_eq!(ladder(RESERVE, &k), vec!["10240"]);
-        k.budget_mb = Some(9500);
-        assert_eq!(ladder(RESERVE, &k), vec!["8192", "6144"]);
-        // the line itself and the card size it follows
-        assert!(reserve_may_go_small(Some(SMALL_CARD_MOST_MB), None));
-        assert!(!reserve_may_go_small(Some(SMALL_CARD_MOST_MB + 1), Some(8000)), "the card's size wins over the budget");
-        assert!(!reserve_may_go_small(None, None));
+        assert!(reserve_may_go_small(Some(SMALL_BUDGET_MB - 1)));
+        assert!(!reserve_may_go_small(Some(SMALL_BUDGET_MB)) && !reserve_may_go_small(None));
+        assert!(known_big_card(Some(SMALL_BUDGET_MB)) && !known_big_card(Some(SMALL_BUDGET_MB - 1)) && !known_big_card(None));
     }
 
     #[test]
@@ -1293,65 +1300,81 @@ mod tests {
     }
 
     #[test]
-    fn the_texture_heap_step_only_on_big_cards_without_sized_heaps() {
-        let mut k = knobs();
-        // 12 GB card: the engine keeps sized heaps by default, 128 MB would fight them
-        assert!(ladder(TEXHEAP, &k).is_empty());
-        // ...unless the player turned the sized heaps off
-        k.texheap_sized = Some("0".into());
-        assert_eq!(ladder(TEXHEAP, &k), vec!["128"]);
-        // 8 GB card: never, even with the sized heaps off (it would undo the engine's 32 MB heaps)
-        k.card_mb = Some(8192);
-        assert!(ladder(TEXHEAP, &k).is_empty());
-        k.texheap_sized = None;
-        assert!(ladder(TEXHEAP, &k).is_empty());
-        // 16 GB card: sized heaps off by default, the step is there; the player turning them on: not
-        k.card_mb = Some(16376);
-        assert_eq!(ladder(TEXHEAP, &k), vec!["128"]);
-        k.texheap_sized = Some("on".into());
-        assert!(ladder(TEXHEAP, &k).is_empty());
-        // card unknown: never
-        assert!(!texheap_step_ok(None, Some("0")));
-        assert!(texheap_sized_on(None, Some(12288)) && !texheap_sized_on(None, Some(16376)) && !texheap_sized_on(Some("no"), Some(8192)));
-        assert!(!texheap_sized_on(None, None), "unknown card: the engine says nothing either");
-    }
-
-    #[test]
-    fn stutters_on_an_8gb_card_never_ask_for_the_big_texture_heap() {
-        let mut k = knobs();
-        k.card_mb = Some(8192);
-        k.budget_mb = Some(7600);
+    fn retired_knobs_are_never_offered_written_or_passed() {
+        // the three start variables of ShieldSix's engine: this engine reads none of them
+        let k = knobs();
+        for knob in RETIRED {
+            assert!(ladder(knob, &k).is_empty(), "{knob}");
+            assert_eq!(knob_file(knob), None, "{knob}");
+            assert!(!k.free(knob), "{knob}");
+        }
+        assert_eq!(knob_file(STREAM), Some(("options", "stream_budget")));
+        assert_eq!(knob_file(RESERVE), Some(("options", "card_budget")));
+        // a value of one of them in an older record is let go, not judged
         let mut st = State::default();
-        // the heap knob at the end of its ladder: the texture heap would be next
-        st.values.insert(HEAP.into(), "256".into());
-        let mut a = s("a", "2026-12-01T10:00:00", obs(60.0, 5.0, 0.5));
-        let mut b = s("b", "2026-12-01T10:30:00", obs(60.0, 4.0, 0.5));
-        a.card_mb = Some(8192);
-        b.card_mb = Some(8192);
-        assert_eq!(decide(&mut st, &[a.clone(), b.clone()], &k, "2026-12-01T11:00:00"), None);
-        assert!(!st.values.contains_key(TEXHEAP));
-        // the same on a 16 GB card: the step is taken
-        a.card_mb = Some(16376);
-        b.card_mb = Some(16376);
-        let step = decide(&mut st, &[a, b], &k, "2026-12-01T11:00:00").unwrap();
-        assert_eq!((step.knob.as_str(), step.to.as_deref()), (TEXHEAP, Some("128")));
+        st.values.insert(HEAP.into(), "192".into());
+        st.values.insert(ALLOCATOR.into(), "system".into());
+        st.pending = Some(Pending { knob: TEXHEAP.into(), to: "128".into(), at: "2026-12-01T12:00:00".into(), ..Default::default() });
+        st.values.insert(TEXHEAP.into(), "128".into());
+        assert!(release_taken(&mut st, &k));
+        assert!(st.values.is_empty() && st.pending.is_none() && st.bad.is_empty());
     }
 
     #[test]
-    fn ram_and_stutter_problems_pick_their_knobs() {
+    fn ram_and_stutter_problems_change_nothing_because_no_live_knob_answers_them() {
         let mut ram = obs(60.0, 0.5, 0.5);
         ram.commit_pct = Some(0.93);
         let mut st = State::default();
         let two = vec![s("a", "2026-12-01T10:00:00", ram.clone()), s("b", "2026-12-01T10:30:00", ram)];
-        assert_eq!(decide(&mut st, &two, &knobs(), "2026-12-01T11:00:00").unwrap().to.as_deref(), Some("system"));
-        let mut st = State::default();
+        assert_eq!(decide(&mut st, &two, &knobs(), "2026-12-01T11:00:00"), None);
+        assert!(st.values.is_empty() && st.pending.is_none());
         let stut = vec![s("a", "2026-12-01T10:00:00", obs(60.0, 5.0, 0.5)), s("b", "2026-12-01T10:30:00", obs(60.0, 4.0, 0.5))];
-        let step = decide(&mut st, &stut, &knobs(), "2026-12-01T11:00:00").unwrap();
-        assert_eq!((step.knob.as_str(), step.to.as_deref()), (HEAP, Some("192")));
-        // stutters with the card almost full: a bigger heap would make it worse, nothing
-        let mut st = State::default();
-        let full = vec![s("a", "2026-12-01T10:00:00", obs(60.0, 5.0, 0.85)), s("b", "2026-12-01T10:30:00", obs(60.0, 4.0, 0.85))];
-        assert_eq!(decide(&mut st, &full, &knobs(), "2026-12-01T11:00:00"), None);
+        assert_eq!(decide(&mut st, &stut, &knobs(), "2026-12-01T11:00:00"), None);
+        assert!(st.values.is_empty() && st.history.is_empty());
+    }
+
+    /// Per live knob: every value the ladders can hold is one the engine takes (`--stream-budget` and
+    /// `--card-budget` are MB as u64, apps/larp/src/main.rs) and one launch.ps1 lets through
+    /// (`default` or 1 to 7 digits, no leading zero).
+    #[test]
+    fn every_value_of_a_live_knob_is_one_the_engine_and_launch_ps1_accept() {
+        let launch_re = |v: &str| v.len() <= 7 && !v.starts_with('0') && v.chars().all(|c| c.is_ascii_digit());
+        let mut seen_stream = 0;
+        let mut seen_reserve = 0;
+        for series_s in [true, false] {
+            for card in [None, Some(4096), Some(6144), Some(8192), Some(10240), Some(12288), Some(16376), Some(24576)] {
+                for budget in [None, Some(3800), Some(6000), Some(7600), Some(9500), Some(11340), Some(15400), Some(23000)] {
+                    let k = Knobs { series_s, card_mb: card, budget_mb: budget, ..knobs() };
+                    for v in ladder(STREAM, &k) {
+                        seen_stream += 1;
+                        assert!(budget_value_ok(&v) && launch_re(&v) && v.parse::<u64>().is_ok(), "stream {v}");
+                        let mb: u32 = v.parse().unwrap();
+                        // below the title's own pool, or the engine says "not below the native pool" and does nothing
+                        assert!(mb < stream_effective(series_s, card, budget), "stream {v} must lower the pool");
+                        assert!(mb >= 2500, "stream floor");
+                    }
+                    for v in ladder(RESERVE, &k) {
+                        seen_reserve += 1;
+                        let mb: u32 = v.parse().unwrap();
+                        assert!(budget_value_ok(&v) && launch_re(&v), "reserve {v}");
+                        // under the system's own budget (the engine goes by the lower of the two) and over the floor
+                        assert!(mb + RESERVE_ROOM_MB < budget.unwrap() && mb >= 6144, "reserve {v}");
+                    }
+                }
+            }
+        }
+        assert!(seen_stream > 20 && seen_reserve > 20, "{seen_stream} {seen_reserve}");
+        assert!(!budget_value_ok("") && !budget_value_ok("0") && !budget_value_ok("03000") && !budget_value_ok("30 00") && !budget_value_ok("12345678") && !budget_value_ok("-5"));
+    }
+
+    #[test]
+    fn card_budget_is_live_only_where_launch_ps1_passes_it() {
+        // the installed bin\launch.ps1 (patched by ferramentas/montar_motor.py): only frame_rate and stream_budget
+        let installed = "$opt = @{ frame_rate = '60'; stream_budget = 'default' }\nif ($opt['stream_budget'] -ne 'default') { $args_ += @('--stream-budget', $opt['stream_budget']) }";
+        assert!(!launch_takes_card_budget(installed));
+        let with = format!("{installed}\n$opt['card_budget'] = 'default'\nif ($opt['card_budget'] -ne 'default') {{ $args_ += @('--card-budget', $opt['card_budget']) }}");
+        assert!(launch_takes_card_budget(&with));
+        assert!(!launch_takes_card_budget(""));
     }
 
     #[test]
@@ -1378,6 +1401,11 @@ mod tests {
         assert!(ladder(RESERVE, &k).is_empty(), "under the floor: no reserve step");
         k.budget_mb = None;
         assert!(ladder(RESERVE, &k).is_empty(), "budget unknown: nothing");
+        // pager.rs auto_category_target: a third of the lesser of the card's memory and the process budget
+        assert_eq!(stream_effective(true, Some(9000), Some(6000)), 2000);
+        assert_eq!(stream_effective(true, Some(9000), None), 3000);
+        assert_eq!(stream_effective(false, Some(16376), Some(15400)), 6236, "10 GiB or more: the title's own");
+        assert_eq!(stream_effective(true, None, None), 3977);
     }
 
     fn summary(world: f64, sha: Option<&str>, at: &str) -> SessionSummary {
@@ -1465,6 +1493,31 @@ gpu            NVIDIA GeForce RTX 3060 (vendor 0x10de, device 0x2487), driver 32
         assert_eq!(f.pager_mb, Some(58.9));
         assert_eq!(f.errors, 1);
         assert_eq!(log_facts("garbage \u{0} \u{ffff} no numbers"), LogFacts::default(), "a corrupt log says nothing");
+    }
+
+    /// The lines OUR engine writes (a real play.log of this build): the adapter line, the periodic
+    /// `card memory summary` and, in the world, the layer's account line (hostmem.rs).
+    #[test]
+    fn log_facts_read_the_lines_of_this_engine() {
+        let log = "\
+2026-12-16T01:56:03.547087Z  INFO larp_gpu::host: host device: selected hardware adapter name=\"NVIDIA GeForce RTX 5060 Ti\" vendor=0x10de device=0x2d04 vram_mib=16050 rdna2=false
+2026-12-16T01:56:16.500601Z  INFO larp_gpu::host: 60.0 fps, 16.7 ms/frame (0.2 ms preparing: copies 0.0 ms 0.0 MB; 0.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 2300 draws/frame; dropped per frame: 0 without a host pipeline (1 being made), 0 indirect executions
+2026-12-16T01:56:22.450443Z  INFO larp_gpu::cardmem: card memory summary pools=Textures 261, Streamed 138 ram_mb=6933 committed_mb=10976 pc_ram_free_mb=6843 pc_commit_free_mb=4483 free_in_layer_heaps_mb=273 card_mb=1319 budget_mb=15282 target_mb=14804 budget_samples=900 over_target_samples=0 at_budget_samples=0 min_headroom_mb=13940 window_refused=0 heaps_mb=288 pool_mb=271 pool_budget_mb=6236 refused=0 level=0 pipelines=12089
+2026-12-16T01:56:37.450301Z  INFO larp_gpu::cardmem: card memory summary pools=Textures 261 ram_mb=7557 committed_mb=15000 pc_ram_free_mb=6092 pc_commit_free_mb=1000 free_in_layer_heaps_mb=273 card_mb=14500 budget_mb=15282 target_mb=14804 budget_samples=900 over_target_samples=40 at_budget_samples=12 min_headroom_mb=100 window_refused=0 pool_budget_mb=6236
+2026-12-16T01:56:40.000000Z  INFO larp_gpu::host: the layer's memory on the host device, MB: on the card 14000: x; the system's count: the card's own memory in use 14500 of a budget of 15282, the PC's shared with the card in use 1300 of 20000; on the card and in no pool: 5
+2026-12-16T01:56:50.000000Z  INFO larp_gpu::host: the layer's memory on the host device, MB: on the card 14000: x; the system's count: the card's own memory in use 14600 of a budget of 15282, the PC's shared with the card in use 3300 of 20000; on the card and in no pool: 5
+";
+        let f = log_facts(log);
+        assert_eq!(f.card_mb, Some(16050), "vram_mib of the adapter line");
+        assert_eq!(f.budget_mb, Some(15282), "budget_mb, not pool_budget_mb");
+        assert_eq!(f.vram_peak_mb, Some(14600));
+        assert_eq!(f.at_budget_samples, 12);
+        assert!((f.commit_pct.unwrap() - 15000.0 / 16000.0).abs() < 1e-9, "committed over committed plus free");
+        assert_eq!(f.spill_mb, Some(2000.0), "from the first account line in the world");
+        // a card at its budget counts as video memory short even when the peak figure is lower
+        let m = SessionSummary { duration_s: 600.0, fps_avg: 60.0, started_at: "2026-12-16T01:50:00".into(), exe_build: None, ..Default::default() };
+        let seen = seen_of("x", &m, &LogFacts { at_budget_samples: 3, ..Default::default() });
+        assert_eq!(seen.obs.vram_pct, Some(1.0));
     }
 
     #[test]

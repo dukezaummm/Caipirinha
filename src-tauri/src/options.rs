@@ -1280,27 +1280,6 @@ fn auto_env(ctx: &Ctx, env: &[(String, String)]) -> Vec<(String, String)> {
 
 // ------------------------------------------------------------------ for the automatic adjustment
 
-/// The player's start variables in the kit's record (the same [`launch_env`] filters on).
-pub(crate) fn player_env(ctx: &Ctx) -> BTreeMap<String, String> {
-    env_choices(read_state(ctx).as_ref())
-}
-
-/// The start variables the rules of [`auto_env_of`] pass by themselves (not the adjustment's own).
-pub(crate) fn base_auto_keys(ctx: &Ctx) -> Vec<String> {
-    let env = launch_env_of(player_env(ctx), ctx.is_native(), &ctx.build_tokens());
-    auto_env_of(&env, ctx.ram_gb(), ctx.is_nvidia(), ctx.is_native(), &ctx.build_tokens()).into_iter().map(|(k, _)| k).collect()
-}
-
-/// Whether the installed build reads start variable `var` with `value` (a writable catalog row, its
-/// white list, native and stage gates as [`launch_env_of`]).
-pub(crate) fn env_value_ok(ctx: &Ctx, var: &str, value: &str) -> bool {
-    let tokens = ctx.build_tokens();
-    let native = ctx.is_native();
-    all().iter().any(|o| {
-        o.access == "write" && o.store.as_deref() == Some("env") && o.var() == var && (native || !o.native) && o.fits(&tokens) && env_safe(o, value).is_some()
-    })
-}
-
 /// The kit's record holds a choice by this name (`choices.<name>`): the player picked it in the kit.
 pub(crate) fn kit_chose(ctx: &Ctx, name: &str) -> bool {
     read_state(ctx).as_ref().and_then(|s| s.get("choices")).and_then(|c| c.get(name)).is_some()
@@ -2601,39 +2580,40 @@ mod tests {
         assert!(auto_env_of(&[], 15.9, true, false, &all_stages).is_empty(), "LARP 1.3.0: nothing");
     }
 
-    /// The automatic adjustment's steps: start variables at the start and on the screen (never over the
-    /// player's choice), file lines written and put back, a line the player changed left alone.
+    /// The automatic adjustment writes only lines of options.ini that OUR engine reads (stream_budget, card_budget),
+    /// puts them back on undo, leaves a line the player changed, and passes no start variable at all (the
+    /// three of ShieldSix's engine are retired).
     #[test]
-    fn automatic_adjustment_reaches_the_start_and_the_files() {
+    fn automatic_adjustment_reaches_the_files_and_passes_no_start_variable() {
         use crate::autotune;
         let mut ctx = fake("autotune", true);
         ctx.native = Some(true);
         ctx.builds = Some(["D", "E", "J", "U", "Z"].map(String::from).to_vec());
         let path = autotune::path_of(&ctx);
+        // a record of an older launcher with the retired start variables: nothing of it reaches the start
         let mut st = autotune::State::default();
         st.values.insert(autotune::HEAP.into(), "192".into());
         st.values.insert(autotune::ALLOCATOR.into(), "system".into());
+        st.values.insert(autotune::TEXHEAP.into(), "128".into());
+        st.card_mb = Some(16376);
         autotune::save(&path, &st).unwrap();
         let env = start_env(&ctx);
-        assert!(env.contains(&("LARP_HEAP_MB".to_string(), "192".to_string())), "{env:?}");
-        assert!(env.contains(&("LARP_ALLOCATOR".to_string(), "system".to_string())));
-        let s = status(&ctx, false, false);
-        assert_eq!(s.values["env:LARP_HEAP_MB"].auto_value.as_deref(), Some("192"));
-        // the player's choice wins at the start
-        apply(&ctx, &[("env:LARP_HEAP_MB".into(), Op::Set("64".into()))]).unwrap();
-        let env = start_env(&ctx);
-        assert!(env.contains(&("LARP_HEAP_MB".to_string(), "64".to_string())) && !env.contains(&("LARP_HEAP_MB".to_string(), "192".to_string())));
-        // a build that does not read it: not passed
-        ctx.builds = Some(["D", "E", "J", "U"].map(String::from).to_vec());
-        assert!(!start_env(&ctx).iter().any(|(k, v)| k == "LARP_HEAP_MB" && v == "192"));
-        ctx.builds = Some(["D", "E", "J", "U", "Z"].map(String::from).to_vec());
+        for var in ["LARP_HEAP_MB", "LARP_TEXHEAP_MB"] {
+            assert!(!env.iter().any(|(k, _)| k == var), "{var} {env:?}");
+        }
+        assert!(!env.contains(&("LARP_ALLOCATOR".to_string(), "system".to_string())) || ctx.ram_gb() < SYSTEM_HEAP_BELOW_GB, "only the launcher's own RAM rule may pass it");
+        assert!(autotune::env_for(&ctx, &[], &[]).is_empty());
         // a file step: written with the previous line kept, put back by the undo
         let mut st = autotune::load(&path);
+        st.values.clear();
         autotune::apply_file(&ctx, &mut st, autotune::STREAM, Some("3000")).unwrap();
         st.values.insert(autotune::STREAM.into(), "3000".into());
         autotune::save(&path, &st).unwrap();
         assert_eq!(file_key(&ctx, "options", "stream_budget"), Some(Some("3000".into())));
         assert_eq!(status(&ctx, false, false).tuned.get("options:stream_budget").map(String::as_str), Some("3000"), "the screen sees the line as automatic");
+        // a value the engine would not take is never written
+        assert!(autotune::apply_file(&ctx, &mut st, autotune::STREAM, Some("auto")).is_err());
+        assert!(autotune::apply_file(&ctx, &mut st, autotune::RESERVE, Some("0")).is_err());
         autotune::undo_all(&ctx).unwrap();
         assert_eq!(file_key(&ctx, "options", "stream_budget"), Some(Some("default".into())));
         assert!(status(&ctx, false, false).tuned.is_empty());
@@ -2641,136 +2621,19 @@ mod tests {
         assert!(st.values.is_empty() && st.written.is_empty());
         // the values undone by the player are not tried again
         assert_eq!(st.bad.get(autotune::STREAM), Some(&vec!["3000".to_string()]));
-        assert_eq!(st.bad.get(autotune::HEAP), Some(&vec!["192".to_string()]));
         assert_eq!(st.history.last().unwrap().kind, autotune::Kind::UndoAll);
-        // a line the player changed after the step is theirs: switching off leaves it
+        // the reserve is a line of options.ini (`--card-budget`), not of menu_style.ini (the engine does not read that file)
+        assert_eq!(autotune::knob_file(autotune::RESERVE), Some(("options", "card_budget")));
         let mut st = autotune::load(&path);
         autotune::apply_file(&ctx, &mut st, autotune::RESERVE, Some("10240")).unwrap();
         autotune::save(&path, &st).unwrap();
-        assert_eq!(file_key(&ctx, "menu", "card_budget"), Some(Some("10240".into())));
-        put_file_key(&ctx, "menu", "card_budget", Some("8192")).unwrap();
+        assert_eq!(file_key(&ctx, "options", "card_budget"), Some(Some("10240".into())));
+        assert_eq!(file_key(&ctx, "menu", "card_budget"), Some(None), "nothing written to menu_style.ini");
+        // a line the player changed after the step is theirs: switching off leaves it
+        put_file_key(&ctx, "options", "card_budget", Some("8192")).unwrap();
         autotune::set_enabled(&ctx, false).unwrap();
-        assert_eq!(file_key(&ctx, "menu", "card_budget"), Some(Some("8192".into())));
+        assert_eq!(file_key(&ctx, "options", "card_budget"), Some(Some("8192".into())));
         assert!(!autotune::load(&path).enabled);
-        let mut st = autotune::load(&path);
-        st.values.insert(autotune::TEXHEAP.into(), "128".into());
-        autotune::save(&path, &st).unwrap();
-        assert!(!start_env(&ctx).iter().any(|(k, _)| k == "LARP_TEXHEAP_MB"), "switched off: nothing passed");
-    }
-
-    /// The 0.4.7 engine's video memory defaults: the sized texture heaps, tile heaps and spare trim are
-    /// on by themselves on cards up to 12 GB, the texture heap is 32 MB under 10 GB and the small copies
-    /// are packed on any card under 10 GB. The screen says "automatic" (no plain Off as the default),
-    /// and Off is a value the engine reads as off ("0"), written and passed as such, never the line
-    /// taken out (that is on now).
-    #[test]
-    fn video_memory_defaults_follow_the_047_engine_and_off_writes_zero() {
-        let ui: Value = serde_json::from_str(UI).unwrap();
-        let row = |id: &str| ui["options"].as_array().unwrap().iter().find(|o| o["id"] == id).unwrap().clone();
-        for k in ["LARP_TEXHEAP_SIZED", "LARP_TILE_HEAPS", "LARP_SPARE_TRIM"] {
-            let id = format!("env:{k}");
-            let r = row(&id);
-            assert!(r["def"]["en"].as_str().unwrap().starts_with("automatic (on for cards up to 12 GB"), "{id}");
-            assert!(r["def"]["pt"].as_str().unwrap().starts_with("automático"), "{id}");
-            assert!(validate(find(&id).unwrap(), "0").is_ok(), "{id}: Off is a value");
-        }
-        let mb = row("env:LARP_TEXHEAP_MB");
-        assert!(mb["def"]["en"].as_str().unwrap().contains("32 under 10 GB"));
-        let pack = row("env:LARP_PACK_COPIES");
-        assert!(!pack["desc"]["en"].as_str().unwrap().contains("AMD") && pack["desc"]["en"].as_str().unwrap().contains("any card under 10 GB"));
-        // Off reaches the start as 0
-        let mut ctx = fake("vram047", true);
-        ctx.native = Some(true);
-        ctx.builds = Some(["D", "E", "J", "U", "Z"].map(String::from).to_vec());
-        apply(&ctx, &[("env:LARP_TEXHEAP_SIZED".into(), Op::Set("0".into())), ("env:LARP_SPARE_TRIM".into(), Op::Set("0".into()))]).unwrap();
-        let env = start_env(&ctx);
-        assert!(env.contains(&("LARP_TEXHEAP_SIZED".to_string(), "0".to_string())) && env.contains(&("LARP_SPARE_TRIM".to_string(), "0".to_string())), "{env:?}");
-    }
-
-    /// The improvements the 0.4.7 engine turns on by itself each get a switch in their own section: the
-    /// "default" choice (no variable, on) plus the value the engine reads as off, written and passed as
-    /// such; only on a build of stage U or later.
-    #[test]
-    fn the_047_improvements_have_a_switch_that_really_turns_them_off() {
-        let ui: Value = serde_json::from_str(UI).unwrap();
-        let groups = ui["groups"].as_array().unwrap();
-        let g = groups.iter().position(|x| x["pt"] == "Melhorias da 0.4.7").expect("the section") as u64;
-        let rows: Vec<&Value> = ui["options"].as_array().unwrap().iter().filter(|o| o["g"].as_u64() == Some(g)).collect();
-        let off = [
-            ("LARP_MIMALLOC_PURGE_DELAY", "1000"), ("LARP_ALIAS_LET_GO", "0"), ("LARP_ALIAS_ZERO", "0"), ("LARP_ALIAS_SHARE_BY_NEED", "0"),
-            ("LARP_COLD_SKIP", "0"), ("LARP_LIGHT_REFRESH", "0"), ("LARP_OPT_FEED_UNLOCKED", "0"), ("LARP_BARRIER_MERGE", "0"),
-            ("LARP_WARM_V2", "0"), ("LARP_STREAM_KEEP_POOL", "0"), ("LARP_CULL_FIRST", "0"), ("LARP_ASYNC_RESIDENT", "0"),
-            ("LARP_FILLED_LEVELS", "0"), ("LARP_SHADER_OPT", "127"), ("LARP_SHADER_OPTIN", "0"), ("LARP_SUN_TILE_COUNT", "0"),
-            ("LARP_TRANSITION_RUNS", "0"), ("LARP_COALESCE_LIST_BARRIERS", "0"), ("LARP_TWIN_VERSIONING", "0"),
-        ];
-        assert_eq!(rows.len(), off.len(), "{:?}", rows.iter().map(|r| r["id"].as_str()).collect::<Vec<_>>());
-        for (k, v) in off {
-            let id = format!("env:{k}");
-            let r = rows.iter().find(|r| r["id"] == id.as_str()).unwrap_or_else(|| panic!("{id} in the section"));
-            assert_eq!((r["access"].as_str(), r["section"].as_str(), r["store"].as_str()), (Some("write"), Some("main"), Some("env")), "{id}");
-            let pick = &r["pick"];
-            assert!(pick["def"]["pt"].as_str().is_some_and(|s| !s.is_empty()) && pick["def"]["en"].as_str().is_some(), "{id}: the default choice has a label");
-            assert_eq!(pick["v"][v]["pt"].as_str(), Some("Desligado"), "{id}: {v} is Off");
-            let o = find(&id).unwrap();
-            assert_eq!(validate(o, v).as_deref(), Ok(v), "{id}");
-            assert!(o.native && (o.builds == ["U"] || o.builds == ["Z"]), "{id}: {:?}", o.builds);
-        }
-        // the extra choices
-        let row = |id: &str| rows.iter().find(|r| r["id"] == id).unwrap();
-        assert_eq!(row("env:LARP_ALIAS_ZERO")["pick"]["v"]["1"]["en"].as_str(), Some("Full"));
-        assert_eq!(row("env:LARP_SHADER_OPTIN")["pick"]["v"]["all"]["en"].as_str(), Some("All"));
-        assert!(validate(find("env:LARP_SHADER_OPT").unwrap(), "0").is_err(), "only the fast math switch, not the bisecting 0");
-        // Off reaches the start on a stage U build, not on one before it
-        let mut ctx = fake("v047", true);
-        ctx.native = Some(true);
-        ctx.builds = Some(["D", "E", "J", "U", "Z"].map(String::from).to_vec());
-        apply(&ctx, &[
-            ("env:LARP_COLD_SKIP".into(), Op::Set("0".into())),
-            ("env:LARP_SHADER_OPT".into(), Op::Set("127".into())),
-            ("env:LARP_MIMALLOC_PURGE_DELAY".into(), Op::Set("1000".into())),
-        ]).unwrap();
-        let env = start_env(&ctx);
-        for (k, v) in [("LARP_COLD_SKIP", "0"), ("LARP_SHADER_OPT", "127"), ("LARP_MIMALLOC_PURGE_DELAY", "1000")] {
-            assert!(env.contains(&(k.to_string(), v.to_string())), "{k}: {env:?}");
-        }
-        ctx.builds = Some(["D", "E", "J"].map(String::from).to_vec());
-        assert!(!start_env(&ctx).iter().any(|(k, _)| k == "LARP_COLD_SKIP"), "an older build does not get it");
-    }
-
-    /// The adjustment's 128 MB texture heap reaches the start only on a card of 12 GB or more whose
-    /// texture heaps are not sized (an 8 GB card keeps the engine's 32 MB heaps).
-    #[test]
-    fn the_adjustment_texture_heap_follows_the_card_at_the_start() {
-        use crate::autotune;
-        let mut ctx = fake("autotune-texheap", true);
-        ctx.native = Some(true);
-        ctx.builds = Some(["D", "E", "J", "U", "Z"].map(String::from).to_vec());
-        let path = autotune::path_of(&ctx);
-        let passed = |ctx: &Ctx| start_env(ctx).iter().any(|(k, v)| k == "LARP_TEXHEAP_MB" && v == "128");
-        let mut st = autotune::State::default();
-        st.values.insert(autotune::TEXHEAP.into(), "128".into());
-        // a record from before (card unknown): not passed
-        autotune::save(&path, &st).unwrap();
-        assert!(!passed(&ctx));
-        // 8 GB and 12 GB cards: the engine's own heaps stay
-        for card in [8192, 12288] {
-            st.card_mb = Some(card);
-            autotune::save(&path, &st).unwrap();
-            assert!(!passed(&ctx), "{card} MB");
-        }
-        // 16 GB card: passed
-        st.card_mb = Some(16376);
-        autotune::save(&path, &st).unwrap();
-        assert!(passed(&ctx));
-        // 12 GB card with the sized heaps turned off by the player: passed; turned on on 16 GB: not
-        st.card_mb = Some(12288);
-        autotune::save(&path, &st).unwrap();
-        apply(&ctx, &[("env:LARP_TEXHEAP_SIZED".into(), Op::Set("0".into()))]).unwrap();
-        assert!(passed(&ctx));
-        st.card_mb = Some(16376);
-        autotune::save(&path, &st).unwrap();
-        apply(&ctx, &[("env:LARP_TEXHEAP_SIZED".into(), Op::Set("1".into()))]).unwrap();
-        assert!(!passed(&ctx));
     }
 
     /// The options screen gets what the start passes by itself (auto_value) only on the rows the player

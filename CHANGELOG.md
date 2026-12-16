@@ -1,3 +1,8 @@
+# Caipirinha 1.0.5
+
+- Janela que explica o fechamento do jogo quando há um programa de fora dentro dele, e códigos de erro comuns em texto simples.
+- Ajuste automático corrigido: só mexe em ajustes que o motor realmente lê.
+
 # Caipirinha 1.0.4
 
 - Motor atualizado para a versão mais recente, com menos travadas ao dirigir rápido.
