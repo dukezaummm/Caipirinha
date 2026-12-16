@@ -235,7 +235,7 @@ fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
             "-NonInteractive",
             "-Command",
             r#"$ErrorActionPreference = 'Stop'
-            foreach ($name in $env:VODKA_HASH_FILES.Split('|')) {
+            foreach ($name in $env:CAIPIRINHA_HASH_FILES.Split('|')) {
                 (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
             }"#,
         ])

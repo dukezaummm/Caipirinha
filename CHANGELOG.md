@@ -1,8 +1,13 @@
+# Caipirinha 1.0.4
+
+- Motor atualizado para a versão mais recente, com menos travadas ao dirigir rápido.
+- Alertas de desempenho no jogo (F11 dispensa) e novas opções de HDR no menu F10, que agora tem 4 páginas.
+- Mantidas as proteções de estabilidade da 1.0.3.
+
 # Caipirinha 1.0.3
 
 - Mais estabilidade: o jogo espera os gráficos ficarem prontos antes de desenhar (evita sombras faltando e carro preto).
 - A divisão do desenho entre os núcleos vem desligada por padrão, para evitar o jogo fechar sozinho.
-- No começo, com o cache vazio, pode haver pequenas pausas enquanto o jogo prepara os gráficos.
 
 # Caipirinha 1.0.2
 

@@ -55,6 +55,11 @@ pub fn size() -> Size {
     Size::of(toggles())
 }
 
+/// Whether the panel shows (small or medium).
+pub(super) fn panel_open() -> bool {
+    Size::of(toggles()) != Size::Off
+}
+
 /// Cycles the performance overlay: off, small, medium, off.
 pub fn toggle() {
     set_size(match size() {
@@ -116,9 +121,17 @@ static BUSY: AtomicU32 = AtomicU32::new(u32::MAX);
 static COPIED: AtomicU32 = AtomicU32::new(u32::MAX);
 
 /// The frame line's figures of the second just counted (`host`'s meter).
+/// Starts the advisor's worker the first time.
 pub(crate) fn second(busy_percent: f64, copied_mb: f64) {
     BUSY.store((busy_percent as f32).to_bits(), Ordering::Relaxed);
     COPIED.store((copied_mb as f32).to_bits(), Ordering::Relaxed);
+    super::advisor::start();
+}
+
+/// The card's busy share of the last second, percent; `None` before the
+/// first.
+pub(super) fn gpu_busy() -> Option<f32> {
+    Some(f32::from_bits(BUSY.load(Ordering::Relaxed))).filter(|b| !b.is_nan())
 }
 
 /// The colour of a frame rate by how smooth it is.
@@ -458,6 +471,7 @@ mod sampler {
 
     /// One of the title's frames reached the host's present (on either path).
     pub(crate) fn frame() {
+        super::super::advisor::frame();
         match Size::of(toggles()) {
             Size::Off => return,
             Size::Small => return super::super::painted::frame(PRESENTS.load(Ordering::Relaxed)),
@@ -683,6 +697,8 @@ mod sampler {
         card: Option<([[u64; 4]; 2], Option<u64>, Pools)>,
         framewarp: Option<crate::framewarp::OverlayStats>,
         pipelines: [u64; 4],
+        /// What limits the frame rate (`super::super::advisor`).
+        limiter: Option<super::super::advisor::Diagnosis>,
     }
 
     impl Sampler {
@@ -737,6 +753,7 @@ mod sampler {
                     .map(|g| (g, crate::cardmem::figures().map(|f| f.target()), pools())),
                 framewarp: crate::framewarp::overlay_stats(),
                 pipelines: crate::pipeline::host_counts(),
+                limiter: super::super::advisor::latest(),
             }
         }
     }
@@ -795,6 +812,9 @@ mod sampler {
             }
             rows.push(line("Ger. quadros", value, Tone::Rgb(ACCENT)));
         }
+        if let Some(d) = &f.limiter {
+            limiter_rows(&mut rows, d);
+        }
         rows.push(rule());
         if let Some(copied) = f.copied {
             let busy = f.busy.map_or_else(dash, |b| format!("{b:.0}%"));
@@ -829,6 +849,15 @@ mod sampler {
             rows.push(line("Compilando", format!("{making} + {queued} NA FILA"), Tone::Fixed));
         }
         Panel { columns: COLUMNS, rows }.fit(COLUMNS)
+    }
+
+    /// What limits the frame rate (`super::super::advisor`): the figure,
+    /// and under it what helps.
+    fn limiter_rows(rows: &mut Vec<Row>, d: &super::super::advisor::Diagnosis) {
+        rows.push(line("Limitador", d.short(), d.tone()));
+        if let Some(tip) = d.tip() {
+            rows.push(Row { band: Band::Plain, spans: vec![right(tip, Tone::Dim)] });
+        }
     }
 
     /// Uma a tres linhas compactas do Reflex Frame Warp, que cabem em [`COLUMNS`].

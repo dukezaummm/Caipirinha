@@ -7,9 +7,9 @@
     "stage": "U",
     "folder": "caipirinha-1",
     "forBuild": "LarpCity v1.3.1 - Windows NVIDIA",
-    "sha256": "AB5B8834C46C301619CF0061573E01F68C1203A763D43BBC6325B305C880F1FD",
+    "sha256": "53551BA3FC06E0940FDCA1D7A12C805B129C725C5D6235E79AC70D073FB4E8D1",
     "acceptedSha256": [],
-    "bytes": 30732288,
+    "bytes": 30868480,
     "requiresCpu": [
       "sse3",
       "ssse3",
@@ -42,7 +42,7 @@
   "files": [
     {
       "path": "BUILD.txt",
-      "sha256": "54A437A2DBF84B2B950084223B8C724F76E669CC4B7B253ADB5CAAFD1B1213A0",
+      "sha256": "8AE4A420C8AED6B967E6C8DEBC3B9B67CC77D3BB31D3E83D85EA13B3C9A93A32",
       "bytes": 257,
       "seed": false
     },
@@ -96,14 +96,14 @@
     },
     {
       "path": "bin\\larp.exe",
-      "sha256": "AB5B8834C46C301619CF0061573E01F68C1203A763D43BBC6325B305C880F1FD",
-      "bytes": 30732288,
+      "sha256": "53551BA3FC06E0940FDCA1D7A12C805B129C725C5D6235E79AC70D073FB4E8D1",
+      "bytes": 30868480,
       "seed": false
     },
     {
       "path": "bin\\launch.ps1",
-      "sha256": "93DC434952D8D2B983589834CB34B3999C239ACB0F6B143B803B9E8441DBB0BD",
-      "bytes": 8171,
+      "sha256": "C3C822C05C2AE127A32958370C3DA6503DE3524F7BB23D3C706781C0E822B50A",
+      "bytes": 8207,
       "seed": false
     },
     {

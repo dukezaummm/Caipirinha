@@ -14,6 +14,7 @@
 //! shown, the present reads one flag and nothing else is done; nothing runs
 //! on the recording threads.
 
+pub mod advisor;
 mod font;
 pub(crate) mod loading;
 mod logo;
@@ -168,11 +169,16 @@ enum Place {
     Top = 2,
     HoldGround = 3,
     Hold = 4,
+    /// The performance advisor's alert or limiter bar ([`advisor`]), in the
+    /// middle of the top too, below the panel at [`Place::Top`] while that
+    /// one shows (the startup progress bar is never covered). Never over
+    /// the F9 panel: beside it, or under it; not drawn while the menu shows.
+    Alert = 5,
 }
 
 /// The places in the order they are drawn: the loading screen first, so
 /// that the menu and the panels stand over it.
-const PLACES: [Place; 5] = [Place::HoldGround, Place::Hold, Place::Middle, Place::Corner, Place::Top];
+const PLACES: [Place; 6] = [Place::HoldGround, Place::Hold, Place::Middle, Place::Corner, Place::Top, Place::Alert];
 
 /// A place's panel: whether it shows, and the panel with its number (one
 /// more at each show, over all places).
@@ -197,7 +203,7 @@ enum Content {
     Animated(Painter, fn() -> u64),
 }
 
-static SLOTS: [Slot; 5] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 5];
+static SLOTS: [Slot; 6] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 6];
 /// Whether any panel shows: the one thing the present reads while none does.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Held while a place's flag and [`SHOWN`] change together, so that one
@@ -243,6 +249,36 @@ pub(crate) fn show_at_top(panel: Panel) {
 /// Shows no panel at the top from the next present on.
 pub(crate) fn hide_top() {
     take_away(Place::Top);
+}
+
+/// Shows the advisor's `panel` under the top's from the next present on.
+pub(crate) fn show_alert(panel: Panel) {
+    put(Place::Alert, panel);
+}
+
+/// Shows no advisor panel from the next present on.
+pub(crate) fn hide_alert() {
+    take_away(Place::Alert);
+}
+
+/// Whether the settings menu shows.
+pub(crate) fn menu_shown() -> bool {
+    crate::textmenu::shown()
+}
+
+/// The colour of a problem the player can fix (the advisor's alerts).
+pub(crate) fn danger_rgb() -> [u8; 3] {
+    [235, 96, 96]
+}
+
+/// The colour of a warning.
+pub(crate) fn warn_rgb() -> [u8; 3] {
+    THEME.warn
+}
+
+/// The colour of what goes well.
+pub(crate) fn ok_rgb() -> [u8; 3] {
+    THEME.value
 }
 
 /// Whether a panel is to be drawn.
@@ -1353,6 +1389,45 @@ mod copy {
         inset: u32,
         /// The buffer holds RGBA blended over the frame, not a texture copied.
         blend: bool,
+        /// The room the advisor's panel was fitted to ([`Room::default`] for the others).
+        room: Room,
+    }
+
+    /// What the advisor's panel keeps clear of, in the output's pixels, from
+    /// the panels recorded before it in the same present: the F9 panel's
+    /// right and bottom edges, and the bottom of the top's panel (0 for a
+    /// panel not drawn).
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(super) struct Room {
+        corner_right: u32,
+        corner_bottom: u32,
+        top_bottom: u32,
+    }
+
+    /// Where the advisor's panel of `w` x `h` pixels goes in a `width` x
+    /// `height` output, `pad` from its edges: in the middle under the top's
+    /// panel, moved right of the F9 panel it would cover, else under that
+    /// panel; `None` if it fits neither way.
+    pub(super) fn place_alert(width: u32, height: u32, room: Room, w: u32, h: u32, pad: u32) -> Option<(u32, u32)> {
+        let y0 = if room.top_bottom > 0 { room.top_bottom + pad / 2 } else { pad };
+        let right = width.checked_sub(pad)?;
+        for beside in [true, false] {
+            let (mut y, mut left) = (y0, pad);
+            if room.corner_bottom > y {
+                if beside {
+                    left = room.corner_right + pad;
+                } else {
+                    y = room.corner_bottom + pad / 2;
+                }
+            } else if !beside {
+                continue;
+            }
+            if left + w > right || y + h + pad / 2 > height {
+                continue;
+            }
+            return Some((((width - w) / 2).clamp(left, right - w), y));
+        }
+        None
     }
 
     /// Between the corner's panel and the output's edges, before scaling.
@@ -1371,7 +1446,7 @@ mod copy {
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * 8.0).round() / 8.0).clamp(0.5, 4.0)
     }
 
-    static DRAWN: [Mutex<Option<Drawn>>; 5] = [const { Mutex::new(None) }; 5];
+    static DRAWN: [Mutex<Option<Drawn>>; 6] = [const { Mutex::new(None) }; 6];
 
     /// Lets go of what was drawn for `place` (the loading screen's, once hidden: its ground is
     /// the output's size). A list still copying from it keeps its own reference until it has run.
@@ -1403,11 +1478,26 @@ mod copy {
         height: u32,
     ) -> Option<Vec<ID3D12Resource>> {
         let texel = texel(format)?;
-        let buffers: Vec<ID3D12Resource> = PLACES
-            .iter()
-            .filter(|&&place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire))
-            .filter_map(|&place| record_one(host, list, back, format, texel, width, height, place))
-            .collect();
+        // The settings menu has the advisor's `Limitador:` row itself: no
+        // alert or bar over the game while it shows.
+        let menu = crate::textmenu::shown();
+        let mut room = Room::default();
+        let mut buffers = Vec::new();
+        // In `PLACES`' order: the advisor's panel after those it avoids.
+        for &place in PLACES.iter() {
+            if !SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire) || (place == Place::Alert && menu) {
+                continue;
+            }
+            let Some((buffer, [x, y, w, h])) = record_one(host, list, back, format, texel, width, height, place, room) else {
+                continue;
+            };
+            match place {
+                Place::Corner => (room.corner_right, room.corner_bottom) = (x + w, y + h),
+                Place::Top => room.top_bottom = y + h,
+                _ => {}
+            }
+            buffers.push(buffer);
+        }
         (!buffers.is_empty()).then_some(buffers)
     }
 
@@ -1422,14 +1512,16 @@ mod copy {
         width: u32,
         height: u32,
         place: Place,
-    ) -> Option<ID3D12Resource> {
+        room: Room,
+    ) -> Option<(ID3D12Resource, [u32; 4])> {
         let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
         let sq = squeeze_of(width, height);
         let output = (width, height, format.0, sq);
-        if drawn.as_ref().is_some_and(|d| d.output != output) {
+        let room = if place == Place::Alert { room } else { Room::default() };
+        if drawn.as_ref().is_some_and(|d| d.output != output || d.room != room) {
             *drawn = None;
         }
-        let d = drawn.get_or_insert_with(|| Drawn { output, buffer: None, number: 0, tick: 0, inset: 0, blend: false });
+        let d = drawn.get_or_insert_with(|| Drawn { output, buffer: None, number: 0, tick: 0, inset: 0, blend: false, room });
         let (fx, fy) = (sq.0 as f32 / 4096.0, sq.1 as f32 / 4096.0);
         // The loading screen's ground covers the whole output, squeezed or not.
         let squeeze_by = if place == Place::HoldGround { (1.0, 1.0) } else { (fx, fy) };
@@ -1448,6 +1540,23 @@ mod copy {
                     };
                     let (w, h) = size(panel, &look);
                     (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(())?;
+                    (raster(panel, look), look.px(CORNER_INSET))
+                }
+                Place::Alert => {
+                    // The top's own size, else smaller down to the glyph floor.
+                    let mut scale = corner_scale(height);
+                    let look = loop {
+                        let look = Look::top(scale);
+                        let (w, h) = size(panel, &look);
+                        let (pw, ph, pad) = (look.px(w), look.px(h), look.px(CORNER_INSET));
+                        if place_alert(width, height, room, pw, ph, pad).is_some() {
+                            break look;
+                        }
+                        if scale <= 0.5 {
+                            return None;
+                        }
+                        scale = (scale - 1.0 / 16.0).max(0.5);
+                    };
                     (raster(panel, look), look.px(CORNER_INSET))
                 }
                 // Painted only.
@@ -1476,7 +1585,7 @@ mod copy {
                 d.tick = tick;
                 d.inset = inset;
                 d.blend = true;
-                return blended(host, list, back, format, width, height, d, place);
+                return blended(host, list, back, format, width, height, d, place, room);
             }
             d.blend = false;
             let pitch = (picture.width as u64 * texel.bytes() as u64)
@@ -1501,7 +1610,7 @@ mod copy {
             d.inset = inset;
         }
         if d.blend {
-            return blended(host, list, back, format, width, height, d, place);
+            return blended(host, list, back, format, width, height, d, place, room);
         }
         let (buffer, footprint) = d.buffer.as_ref()?;
         let f = footprint.Footprint;
@@ -1513,6 +1622,7 @@ mod copy {
             Place::Middle | Place::HoldGround | Place::Hold => ((width - f.Width) / 2, (height - f.Height) / 2),
             Place::Corner => super::panels::place((f.Width, f.Height), (width, height), inset),
             Place::Top => ((width - f.Width) / 2, inset),
+            Place::Alert => place_alert(width, height, room, f.Width, f.Height, inset)?,
         };
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
@@ -1530,7 +1640,7 @@ mod copy {
         // holds the footprint at (x, y); the caller keeps the buffer until
         // the list has run.
         unsafe { list.CopyTextureRegion(&to, x, y, 0, &from, None) };
-        Some(buffer.clone())
+        Some((buffer.clone(), [x, y, f.Width, f.Height]))
     }
 
     /// The picture in `d` (painted, or a panel with round corners) blended
@@ -1544,7 +1654,8 @@ mod copy {
         height: u32,
         d: &Drawn,
         place: Place,
-    ) -> Option<ID3D12Resource> {
+        room: Room,
+    ) -> Option<(ID3D12Resource, [u32; 4])> {
         let (buffer, footprint) = d.buffer.as_ref()?;
         let f = footprint.Footprint;
         if f.Width > width || f.Height > height {
@@ -1557,10 +1668,11 @@ mod copy {
             Place::Corner => super::panels::place((f.Width, f.Height), (width, height), (14 * height).div_ceil(941)),
             // The progress panel (with rounded corners): where it is copied.
             Place::Top => ((width - f.Width) / 2, d.inset.min(height - f.Height)),
+            Place::Alert => place_alert(width, height, room, f.Width, f.Height, d.inset)?,
             Place::Middle | Place::HoldGround | Place::Hold => ((width - f.Width) / 2, (height - f.Height) / 2),
         };
         super::blend::draw(host, list, back, format, (width, height), buffer, f.RowPitch, at, (f.Width, f.Height))
-            .then(|| buffer.clone())
+            .then(|| (buffer.clone(), [at.0, at.1, f.Width, f.Height]))
     }
 
 }
