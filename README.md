@@ -41,13 +41,13 @@ Se o Windows avisar que protegeu o computador: **Mais informações > Executar a
 
 ![Opções do jogo](telas/04-opcoes-do-jogo.jpg)
 
-**Atualizações**
+**Saves**
 
-![Atualizações](telas/05-atualizacoes.jpg)
+![Saves](telas/04-saves.jpg)
 
-**Sobre**
+**Opções do jogo**
 
-![Sobre](telas/06-sobre.jpg)
+![Opções do jogo](telas/05-opcoes-do-jogo.jpg)
 
 ## Requisitos
 
